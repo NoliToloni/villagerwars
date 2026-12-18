@@ -32,9 +32,6 @@ public class War {
     static final int TRIGGER = 70;        // Spieler so nah -> Verteidiger erscheinen
     static final int GUARD_RANGE = 64;    // Spieler so nah -> die Wachen des Dorfes werden sichtbar
     static final int ABANDON = 160;       // Spieler weiter weg -> Verteidiger ziehen sich zurück
-    static final int FALLEN_TICKS = 6000; // so lange ist ein besiegtes Dorf übernehmbar (5 Min.)
-
-    private static final Map<UUID, Long> FALLEN = new HashMap<>();
 
     private static class Defense {
         final List<UUID> ids = new ArrayList<>();
@@ -77,9 +74,16 @@ public class War {
         d.setDirty();
     }
 
-    public static boolean isFallen(UUID id, long now) {
-        Long t = FALLEN.get(id);
-        return t != null && t > now;
+    /** Ein Dorf, das im Krieg aufgegeben hat. Es kann annektiert werden (bleibt gespeichert). */
+    public static boolean isFallen(SettlementData d, Settlement s) {
+        return d.relations.containsKey("S:" + s.id);
+    }
+
+    private static void surrender(ServerLevel level, SettlementData d, Settlement s) {
+        d.relations.put("S:" + s.id, 1);
+        d.setDirty();
+        Simulation.tell(level, s.center, 300, Component.literal("[Dorfkrieg] " + s.name
+                + " gibt auf und kann annektiert werden!").withStyle(ChatFormatting.DARK_RED));
     }
 
     /** Verteidiger eines Dorfes, die gerade im Kampf leben. */
@@ -187,7 +191,7 @@ public class War {
 
         // Friedenszeit: Wachen sichtbar machen, solange ein Spieler im Dorf ist
         for (Settlement s : d.settlements) {
-            if (defenses.containsKey(s.id) || s.soldiers <= 0 || isFallen(s.id, now)) continue;
+            if (defenses.containsKey(s.id) || s.soldiers <= 0 || isFallen(d, s)) continue;
             if (!playerNear(level, s.center, GUARD_RANGE)) continue;
             int n = Math.min(10, s.soldiers);
             Defense g = new Defense();
@@ -214,11 +218,7 @@ public class War {
             if (playerNear(level, y.center, ABANDON)) def.lastNear = now;
             if (alive == 0) {
                 defenses.remove(y.id);
-                if (y.soldiers <= 0 && inWar(d, y)) {
-                    FALLEN.put(y.id, now + FALLEN_TICKS);
-                    Simulation.tell(level, y.center, 300, Component.literal("[Dorfkrieg] " + y.name
-                            + " ist gefallen und kann übernommen werden!").withStyle(ChatFormatting.DARK_RED));
-                }
+                if (y.soldiers <= 0 && inWar(d, y) && !isFallen(d, y)) surrender(level, d, y);
             } else if (now - def.lastNear > 600) {
                 y.soldiers += alive;
                 discard(level, def.ids);
@@ -240,7 +240,11 @@ public class War {
             if (dist <= ABANDON) def.lastNear = now;
             return;
         }
-        if (dist > TRIGGER || target.soldiers <= 0 || isFallen(target.id, now)) return;
+        if (dist > TRIGGER || isFallen(d, target)) return;
+        if (target.soldiers <= 0) {
+            surrender(level, d, target); // keine Krieger mehr: das Dorf gibt sofort auf
+            return;
+        }
 
         int n = Math.min(10, target.soldiers);
         target.soldiers -= n;
