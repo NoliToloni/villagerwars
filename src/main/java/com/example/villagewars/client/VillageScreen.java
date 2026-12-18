@@ -113,13 +113,14 @@ public class VillageScreen extends Screen {
         if (!tag.isEmpty()) {
             g.drawString(this.font, tag, left + W - 10 - this.font.width(tag), top + 10, info.mine ? 0xFF55FF55 : 0xFFFFDD66);
         }
-        g.drawString(this.font, "Einwohner " + info.population + "   Soldaten " + info.soldiers
-                + (info.field > 0 ? " (+" + info.field + " sichtbar)" : ""), tx, top + 26, 0xFFDDDDDD);
+        String army = info.mine ? "Dein Heer: " + info.troops + " Rekruten"
+                : "Soldaten " + info.soldiers + (info.field > 0 ? " (davon " + info.field + " sichtbar)" : "");
+        g.drawString(this.font, "Einwohner " + info.population + "   " + army, tx, top + 26, 0xFFDDDDDD);
         g.drawString(this.font, "Nahrung " + info.food + "   Holz " + info.wood + "   Eisen " + info.iron + "   Gold " + info.gold,
                 tx, top + 38, 0xFFDDDDDD);
         String eq = "Ausrüstung: " + Equipment.TIER_NAMES[Math.min(3, info.tier)];
         if (info.mine) {
-            g.drawString(this.font, "Deine Rekruten hier: " + info.troops + "   " + eq, tx, top + 50, 0xFF99DDFF);
+            g.drawString(this.font, "Heer = deine Rekruten im Umkreis von 150 Blöcken", tx, top + 50, 0xFF99DDFF);
         } else {
             g.drawString(this.font, "Dein Ruf: " + info.rep + " (" + describe(info.rep) + ")   " + eq, tx, top + 50, 0xFF99DDFF);
         }

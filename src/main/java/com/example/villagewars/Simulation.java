@@ -30,7 +30,9 @@
        static final int DISCOVER_INTERVAL = 100;        // Ticks (5 s)
        static final int ECONOMY_INTERVAL = 1200;        // Ticks (1 min)
        static final int WAR_RANGE = 700;                // max. Entfernung für Diplomatie/Krieg
-       static final int MERGE_DISTANCE = 96;            // Villager näher als das gehören zum selben Dorf
+       static final int MERGE_DISTANCE = 96;            // Start-Radius eines neuen Dorfes
+       static final int LINK_DISTANCE = 40;             // Dorfbewohner so nah beieinander gehören zum selben Dorf
+       static final int MAX_RADIUS = 400;               // größter Radius eines zusammengewachsenen Dorfes
        static final int REAL_BATTLE_RADIUS = 100;       // Spieler so nah -> echte Truppen werden gespawnt
        static final int TICKS_PER_BLOCK = 8;            // Marschtempo
        static final int WAR_COOLDOWN = 12000;           // 10 min zwischen Kriegen eines Dorfes
@@ -84,9 +86,21 @@
                AABB box = p.getBoundingBox().inflate(80);
                List<Villager> villagers = level.getEntitiesOfClass(Villager.class, box);
                for (Villager v : villagers) {
-                   Settlement near = nearest(data, v.blockPosition(), MERGE_DISTANCE);
-                   if (near == null) {
-                       BlockPos pos = v.blockPosition();
+                   BlockPos pos = v.blockPosition();
+                   Settlement home = covering(data, pos);
+                   // Liegt ein Dorfbewohner nahe bei einem Dorf, gehört er dazu (Dorf wächst mit). Berühren sich zwei Dörfer, verschmelzen sie.
+                   for (Villager o : level.getEntitiesOfClass(Villager.class, new AABB(pos).inflate(LINK_DISTANCE))) {
+                       if (o == v) continue;
+                       Settlement other = covering(data, o.blockPosition());
+                       if (other == null) continue;
+                       if (home == null) {
+                           home = other;
+                           grow(data, home, pos);
+                       } else if (other != home) {
+                           home = merge(level, data, home, other);
+                       }
+                   }
+                   if (home == null) {
                        int pop = Math.max(3, level.getEntitiesOfClass(Villager.class, new AABB(pos).inflate(48)).size());
                        String name = PREFIX[rnd.nextInt(PREFIX.length)] + SUFFIX[rnd.nextInt(SUFFIX.length)];
                        Settlement s = new Settlement(UUID.randomUUID(), name, pos, pop, data.settlements.size() % COLORS.length);
@@ -100,15 +114,76 @@
                }
            }
            // Bevölkerung geladener Dörfer an die Realität angleichen
-           for (Settlement s : data.settlements) {
+           for (Settlement s : new ArrayList<>(data.settlements)) {
                if (level.hasChunkAt(s.center)) {
-                   int real = level.getEntitiesOfClass(Villager.class, new AABB(s.center).inflate(64)).size();
+                   int reach = Math.min(200, Math.max(64, radius(data, s)));
+                   int real = level.getEntitiesOfClass(Villager.class, new AABB(s.center).inflate(reach)).size();
                    if (real > 0 && real != s.population) {
                        s.population = real;
                        data.setDirty();
                    }
                }
            }
+       }
+
+       // ---- Dorfgröße: jedes Dorf hat einen Radius, der mit dem Dorf wächst ("R:id" in relations)
+
+       static int radius(SettlementData data, Settlement s) {
+           return data.relations.getOrDefault("R:" + s.id, MERGE_DISTANCE);
+       }
+
+       /** Das Dorf, dessen Gebiet diese Stelle abdeckt (das nächste, falls mehrere). */
+       static Settlement covering(SettlementData data, BlockPos pos) {
+           Settlement best = null;
+           double bestD = Double.MAX_VALUE;
+           for (Settlement s : data.settlements) {
+               double d = horizDistSq(s.center, pos);
+               double r = radius(data, s);
+               if (d <= r * r && d < bestD) {
+                   bestD = d;
+                   best = s;
+               }
+           }
+           return best;
+       }
+
+       private static void grow(SettlementData data, Settlement s, BlockPos pos) {
+           int need = (int) Math.ceil(Math.sqrt(horizDistSq(s.center, pos))) + 8;
+           if (need > radius(data, s)) {
+               data.relations.put("R:" + s.id, Math.min(MAX_RADIUS, need));
+               data.setDirty();
+           }
+       }
+
+       /** Zwei sich berührende Dörfer werden eines. Gehören sie verschiedenen Spielern, bleiben sie getrennt. */
+       private Settlement merge(ServerLevel level, SettlementData data, Settlement a, Settlement b) {
+           if (a.owner != null && b.owner != null && !a.owner.equals(b.owner)) return a;
+           Settlement keep = a.owner != null ? a : b.owner != null ? b : (a.population >= b.population ? a : b);
+           Settlement gone = keep == a ? b : a;
+           int houses = data.relations.getOrDefault("H:" + keep.id, 0) + data.relations.getOrDefault("H:" + gone.id, 0);
+           int focus = data.relations.getOrDefault("F:" + keep.id, 0);
+           int reach = (int) Math.ceil(Math.sqrt(horizDistSq(keep.center, gone.center))) + radius(data, gone);
+           reach = Math.min(MAX_RADIUS, Math.max(radius(data, keep), reach));
+
+           keep.food += gone.food;
+           keep.wood += gone.wood;
+           keep.iron += gone.iron;
+           keep.gold += gone.gold;
+           keep.soldiers += gone.soldiers;
+           keep.population += gone.population;
+
+           String gid = gone.id.toString();
+           data.settlements.remove(gone);
+           data.relations.keySet().removeIf(k -> k.contains(gid));
+           data.reputation.keySet().removeIf(k -> k.contains(gid));
+           data.expeditions.removeIf(e -> e.from.equals(gone.id) || e.to.equals(gone.id));
+           data.relations.put("R:" + keep.id, reach);
+           if (houses > 0) data.relations.put("H:" + keep.id, houses);
+           if (focus > 0) data.relations.put("F:" + keep.id, focus);
+           data.setDirty();
+           tell(level, keep.center, 200, Component.literal("[Dorf] " + gone.name + " und " + keep.name
+                   + " sind zusammengewachsen: " + keep.name).withStyle(ChatFormatting.GREEN));
+           return keep;
        }
 
        static Settlement nearest(SettlementData data, BlockPos pos, int maxDist) {
@@ -154,7 +229,7 @@
 
                // Rekrutierung
                int cap = Math.min(Settlement.MAX_SOLDIERS, (int) Math.ceil(s.population * 0.6));
-               for (int i = 0; i < 2 && s.soldiers < cap && s.iron >= 5 && s.food >= 15 && s.gold >= 1; i++) {
+               for (int i = 0; i < 2 && s.owner == null && s.soldiers < cap && s.iron >= 5 && s.food >= 15 && s.gold >= 1; i++) {
                    s.soldiers++;
                    s.iron -= 5;
                    s.food -= 10;

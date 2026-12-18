@@ -115,6 +115,7 @@ public class Net {
             m.focus = Growth.getFocus(d, s);
             m.houses = Growth.getHouses(d, s);
             m.field = War.field(p.getServer().overworld(), s.id);
+            m.soldiers = s.soldiers + m.field;
             m.troops = m.mine ? War.ownTroops(p.getServer().overworld(), s.center, p.getUUID(), 150) : 0;
 
             for (Settlement o : Actions.neighbours(d, s)) {

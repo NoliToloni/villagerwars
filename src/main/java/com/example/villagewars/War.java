@@ -191,7 +191,7 @@ public class War {
 
         // Friedenszeit: Wachen sichtbar machen, solange ein Spieler im Dorf ist
         for (Settlement s : d.settlements) {
-            if (defenses.containsKey(s.id) || s.soldiers <= 0 || isFallen(d, s)) continue;
+            if (s.owner != null || defenses.containsKey(s.id) || s.soldiers <= 0 || isFallen(d, s)) continue;
             if (!playerNear(level, s.center, GUARD_RANGE)) continue;
             int n = Math.min(10, s.soldiers);
             Defense g = new Defense();
@@ -214,6 +214,7 @@ public class War {
                 defenses.remove(en.getKey());
                 continue;
             }
+            if (!level.hasChunkAt(y.center)) continue; // Bereich nicht geladen: nichts zählen, nichts verlieren
             int alive = countAlive(level, def.ids);
             if (playerNear(level, y.center, ABANDON)) def.lastNear = now;
             if (alive == 0) {
