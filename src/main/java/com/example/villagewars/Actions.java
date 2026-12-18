@@ -107,21 +107,13 @@ public class Actions {
         if (done == 0) return fail("Söldner konnten nicht erscheinen (ist Recruits geladen?). Smaragde zurück.");
         return ok(done + " Söldner aus " + s.name + " stehen bei dir."
                 + (allOwned ? "" : " Sprich sie per Rechtsklick an, um sie zu übernehmen."));
-    }    /** Preis für ein Dorf ohne Krieger: wächst mit der Einwohnerzahl. */
-    public static int claimCost(int population) {
-        return 40 + population * 2;
-    }
-
-    private static Result claim(ServerPlayer p, SettlementData d, Settlement s) {
+    }    private static Result claim(ServerPlayer p, SettlementData d, Settlement s) {
         if (s.owner != null) return fail(s.name + " gehört schon " + s.ownerName + ".");
         boolean first = countOwned(d, p) == 0;
-        if (!first) {
-            boolean conquered = (s.soldiers <= 0 && War.field(p.getServer().overworld(), s.id) == 0)
-            || War.isFallen(s.id, p.getServer().overworld().getGameTime());
-            if (!conquered) return fail(s.name + " hat noch Krieger. Erkläre den Krieg und besiege sie zuerst.");
-            int cost = claimCost(s.population);
-            if (!take(p, Items.GOLD_INGOT, cost)) return fail("Du brauchst " + cost + " Goldbarren im Inventar.");
+        if (!first && !War.isFallen(d, s)) {
+            return fail(s.name + " hat nicht aufgegeben. Erkläre den Krieg und besiege die Krieger des Dorfes.");
         }
+        d.relations.remove("S:" + s.id);
 
         s.owner = p.getUUID();
         s.ownerName = p.getGameProfile().getName();
@@ -130,8 +122,9 @@ public class Actions {
         d.setDirty();
         p.getServer().getPlayerList().broadcastSystemMessage(
                 Component.literal("[Dorfkrieg] ").withStyle(ChatFormatting.DARK_RED)
-                        .append(Component.literal(s.ownerName + (first ? " führt jetzt " : " übernimmt ") + s.name + "!").withStyle(ChatFormatting.GRAY)), false);
-        return ok(first ? "Du führst jetzt " + s.name + "!" : "Du hast " + s.name + " übernommen!");
+                        .append(Component.literal(s.ownerName + (first ? " führt jetzt " : " annektiert ") + s.name + "!").withStyle(ChatFormatting.GRAY)), false);
+        return ok(first ? "Du führst jetzt " + s.name + "!"
+                : "Du hast " + s.name + " annektiert! Dein Land hat jetzt " + countOwned(d, p) + " Dörfer.");
     }
 
     /** Anführer: Krieg erklären. Die Schlacht führst du selbst mit deinen Soldaten. */
