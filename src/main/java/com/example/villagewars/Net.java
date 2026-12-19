@@ -76,7 +76,7 @@ public class Net {
     public static class InfoMsg {
         public boolean found;
         public String name = "";
-        public int color, population, soldiers, tier, field, troops, focus, houses;
+        public int color, population, soldiers, tier, field, troops, focus, houses, owned;
         public int food, wood, iron, gold;
         public int rep;
         public String owner = "";
@@ -109,11 +109,13 @@ public class Net {
             m.owner = s.owner == null ? "" : s.ownerName;
             m.mine = s.owner != null && s.owner.equals(p.getUUID());
             m.war = d.atWar(s) || War.inWar(d, s);
-            m.fallen = War.isFallen(s.id, p.getServer().overworld().getGameTime());
+            m.fallen = War.isFallen(d, s);
+            m.owned = Actions.countOwned(d, p);
             m.hasOwn = Actions.countOwned(d, p) > 0;
             m.focus = Growth.getFocus(d, s);
             m.houses = Growth.getHouses(d, s);
             m.field = War.field(p.getServer().overworld(), s.id);
+            m.soldiers = s.soldiers + m.field;
             m.troops = m.mine ? War.ownTroops(p.getServer().overworld(), s.center, p.getUUID(), 150) : 0;
 
             for (Settlement o : Actions.neighbours(d, s)) {
@@ -151,6 +153,7 @@ public class Net {
             b.writeVarInt(m.troops);
             b.writeVarInt(m.focus);
             b.writeVarInt(m.houses);
+            b.writeVarInt(m.owned);
             b.writeUtf(m.feedback);
             b.writeBoolean(m.ok);
             b.writeVarInt(m.neighbours.size());
@@ -184,6 +187,7 @@ public class Net {
             m.troops = b.readVarInt();
             m.focus = b.readVarInt();
             m.houses = b.readVarInt();
+            m.owned = b.readVarInt();
             m.feedback = b.readUtf();
             m.ok = b.readBoolean();
             int n = b.readVarInt();

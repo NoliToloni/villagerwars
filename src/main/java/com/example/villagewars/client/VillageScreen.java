@@ -66,9 +66,8 @@ public class VillageScreen extends Screen {
             }
         } else {
             boolean canHire = info.rep >= 20;
-            String claim = !info.hasOwn ? "Anführer werden (gratis)"
-                    : "Übernehmen (" + Actions.claimCost(info.population) + " Gold)";
-            boolean canClaim = info.owner.isEmpty() && (!info.hasOwn || info.soldiers + info.field <= 0 || info.fallen);
+            String claim = !info.hasOwn ? "Anführer werden (gratis)" : "Annektieren";
+            boolean canClaim = info.owner.isEmpty() && (!info.hasOwn || info.fallen);
             add(x1, y, w, 20, "Hand-Item schenken", Actions.GIFT, 0, true);
             add(x2, y, w, 20, "Söldner stellen x3 (6 Gold)", Actions.SUPPORT, 0, true);
             add(x1, y + 24, w, 20, "Anheuern x1 (3 Smaragde)", Actions.HIRE1, 0, canHire);
@@ -110,21 +109,22 @@ public class VillageScreen extends Screen {
 
         int col = 0xFF000000 | COLORS[info.color % COLORS.length];
         g.drawString(this.font, info.name, tx, top + 10, col);
-        String tag = info.mine ? "DEIN DORF" : (info.owner.isEmpty() ? "" : "Besitzer: " + info.owner);
+        String tag = info.mine ? "DEIN LAND: " + info.owned + (info.owned == 1 ? " Dorf" : " Dörfer") : (info.owner.isEmpty() ? "" : "Besitzer: " + info.owner);
         if (!tag.isEmpty()) {
             g.drawString(this.font, tag, left + W - 10 - this.font.width(tag), top + 10, info.mine ? 0xFF55FF55 : 0xFFFFDD66);
         }
-        g.drawString(this.font, "Einwohner " + info.population + "   Soldaten " + info.soldiers
-                + (info.field > 0 ? " (+" + info.field + " sichtbar)" : ""), tx, top + 26, 0xFFDDDDDD);
+        String army = info.mine ? "Dein Heer: " + info.troops + " Rekruten"
+                : "Soldaten " + info.soldiers + (info.field > 0 ? " (davon " + info.field + " sichtbar)" : "");
+        g.drawString(this.font, "Einwohner " + info.population + "   " + army, tx, top + 26, 0xFFDDDDDD);
         g.drawString(this.font, "Nahrung " + info.food + "   Holz " + info.wood + "   Eisen " + info.iron + "   Gold " + info.gold,
                 tx, top + 38, 0xFFDDDDDD);
         String eq = "Ausrüstung: " + Equipment.TIER_NAMES[Math.min(3, info.tier)];
         if (info.mine) {
-            g.drawString(this.font, "Deine Rekruten hier: " + info.troops + "   " + eq, tx, top + 50, 0xFF99DDFF);
+            g.drawString(this.font, "Heer = deine Rekruten im Umkreis von 150 Blöcken", tx, top + 50, 0xFF99DDFF);
         } else {
             g.drawString(this.font, "Dein Ruf: " + info.rep + " (" + describe(info.rep) + ")   " + eq, tx, top + 50, 0xFF99DDFF);
         }
-        if (info.fallen) g.drawString(this.font, "BESIEGT", left + W - 10 - this.font.width("BESIEGT"), top + 26, 0xFFFFAA00);
+        if (info.fallen) g.drawString(this.font, "AUFGEGEBEN", left + W - 10 - this.font.width("AUFGEGEBEN"), top + 26, 0xFFFFAA00);
         else if (info.war) g.drawString(this.font, "IM KRIEG", left + W - 10 - this.font.width("IM KRIEG"), top + 26, 0xFFFF5555);
 
         g.drawString(this.font, "Nachbardörfer:", tx, top + 68, 0xFFAAAAAA);
@@ -146,7 +146,7 @@ public class VillageScreen extends Screen {
 
         String hint = info.mine ? "Krieg erklären, dann selbst mit deinen Soldaten hinziehen."
                 : (!info.hasOwn ? "Du führst noch kein Dorf: übernimm dieses gratis."
-                : (info.owner.isEmpty() && info.soldiers + info.field > 0 && !info.fallen ? "Nur Dörfer ohne Krieger sind käuflich: erst besiegen." : ""));
+                : (info.owner.isEmpty() && !info.fallen ? "Annektieren geht erst, wenn das Dorf im Krieg aufgibt." : ""));
         if (!hint.isEmpty()) g.drawString(this.font, hint, tx, top + 134, 0xFF999999);
 
         drawFeedback(g, tx);
