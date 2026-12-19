@@ -23,6 +23,11 @@ public class Net {
     public static void init() {
         CHANNEL.registerMessage(0, ActionMsg.class, ActionMsg::encode, ActionMsg::decode, ActionMsg::handle);
         CHANNEL.registerMessage(1, InfoMsg.class, InfoMsg::encode, InfoMsg::decode, InfoMsg::handle);
+        CHANNEL.registerMessage(2, VillagesMsg.class, VillagesMsg::encode, VillagesMsg::decode, VillagesMsg::handle);
+    }
+
+    public static void sendVillages(ServerPlayer p) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), VillagesMsg.build(p));
     }
 
     public static void sendInfo(ServerPlayer p, Actions.Result r) {
@@ -205,6 +210,70 @@ public class Net {
         public static void handle(InfoMsg m, Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() ->
                     DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> com.example.villagewars.client.ClientHooks.show(m)));
+            ctx.get().setPacketHandled(true);
+        }
+    }
+    // ------------------------------------------------------------------ Server -> Client: Dörfer für die Xaero-Karte
+
+    /** state: 0 neutral, 1 dein Dorf, 2 gehört jemand anderem, 3 im Krieg, 4 aufgegeben. */
+    public static class VillageEntry {
+        public String id = "", name = "";
+        public int x, y, z, state;
+    }
+
+    public static class VillagesMsg {
+        public final List<VillageEntry> list = new ArrayList<>();
+
+        public static VillagesMsg build(ServerPlayer p) {
+            SettlementData d = SettlementData.get(p.getServer().overworld());
+            VillagesMsg m = new VillagesMsg();
+            for (Settlement s : d.settlements) {
+                VillageEntry e = new VillageEntry();
+                e.id = s.id.toString();
+                e.name = s.name;
+                e.x = s.center.getX();
+                e.y = s.center.getY();
+                e.z = s.center.getZ();
+                if (s.owner != null && s.owner.equals(p.getUUID())) e.state = 1;
+                else if (War.isFallen(d, s)) e.state = 4;
+                else if (d.atWar(s) || War.inWar(d, s)) e.state = 3;
+                else if (s.owner != null) e.state = 2;
+                m.list.add(e);
+            }
+            return m;
+        }
+
+        public static void encode(VillagesMsg m, FriendlyByteBuf b) {
+            b.writeVarInt(m.list.size());
+            for (VillageEntry e : m.list) {
+                b.writeUtf(e.id);
+                b.writeUtf(e.name);
+                b.writeInt(e.x);
+                b.writeInt(e.y);
+                b.writeInt(e.z);
+                b.writeVarInt(e.state);
+            }
+        }
+
+        public static VillagesMsg decode(FriendlyByteBuf b) {
+            VillagesMsg m = new VillagesMsg();
+            int n = b.readVarInt();
+            for (int i = 0; i < n; i++) {
+                VillageEntry e = new VillageEntry();
+                e.id = b.readUtf();
+                e.name = b.readUtf();
+                e.x = b.readInt();
+                e.y = b.readInt();
+                e.z = b.readInt();
+                e.state = b.readVarInt();
+                m.list.add(e);
+            }
+            return m;
+        }
+
+        public static void handle(VillagesMsg m, Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() ->
+                    DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> com.example.villagewars.client.XaeroMap.apply(m)));
             ctx.get().setPacketHandled(true);
         }
     }
