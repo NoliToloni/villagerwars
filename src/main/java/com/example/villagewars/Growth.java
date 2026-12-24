@@ -3,6 +3,15 @@ package com.example.villagewars;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MobSpawnType;
+import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.LadderBlock;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import java.util.ArrayList;
+import java.util.List;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -78,13 +87,58 @@ public class Growth {
         d.setDirty();
     }
 
+    // ------------------------------------------------------------------ Dorfplan
+    // Bauwerke werden als Versatz zum Dorfzentrum in relations abgelegt: "B<art>:<id>" (0 = nicht gebaut)
+    static final int KEEP = 0, BARRACKS = 1, FARM = 2, TOWER0 = 3; // Türme: 3..6
+    static final int KINDS = 7;
+
+    private static String bkey(int kind, Settlement s) { return "B" + kind + ":" + s.id; }
+
+    static boolean built(SettlementData d, Settlement s, int kind) {
+        return d.relations.getOrDefault(bkey(kind, s), 0) != 0;
+    }
+
+    private static int encode(int dx, int dz) { return ((dx + 512) << 12) | (dz + 512); }
+
+    private static BlockPos decode(Settlement s, int v) {
+        return new BlockPos(s.center.getX() + (v >> 12) - 512, 0, s.center.getZ() + (v & 4095) - 512);
+    }
+
+    public static int towerCount(SettlementData d, Settlement s) {
+        int n = 0;
+        for (int i = 0; i < 4; i++) if (built(d, s, TOWER0 + i)) n++;
+        return n;
+    }
+
+    /** Plattformen der gebauten Wachtürme (oben, wo die Bogenschützen stehen). */
+    public static List<BlockPos> towerTops(ServerLevel level, SettlementData d, Settlement s) {
+        List<BlockPos> list = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            int v = d.relations.getOrDefault(bkey(TOWER0 + i, s), 0);
+            if (v == 0) continue;
+            BlockPos o = decode(s, v);
+            int cx = o.getX() + 2, cz = o.getZ() + 2;
+            if (!level.hasChunkAt(new BlockPos(cx, 64, cz))) continue;
+            int h = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, cx, cz);
+            list.add(new BlockPos(cx, h, cz));
+        }
+        return list;
+    }
+
+    private static double baseAngle(Settlement s) {
+        return Math.toRadians(Math.abs(s.id.hashCode()) % 360);
+    }
+
     private void grow(ServerLevel level) {
         SettlementData d = SettlementData.get(level);
         for (Settlement s : d.settlements) {
+            if (!playerNear(level, s.center)) continue;
+            if (buildPlanned(level, d, s)) return;       // höchstens ein Bauwerk pro Durchlauf
+            if (spawnKing(level, d, s)) continue;
             int houses = getHouses(d, s);
             if (houses >= MAX_HOUSES || s.wood < HOUSE_WOOD || s.population < 6 + houses * 3) continue;
-            if (!playerNear(level, s.center)) continue;
-            BlockPos site = findSite(level, s, houses);
+            double b = baseAngle(s);                      // Wohnviertel
+            BlockPos site = findSite(level, s, 5, 5, b, b + Math.toRadians(140), 12 + Math.min(28, houses * 2), 20 + Math.min(28, houses * 2), 0);
             if (site == null) continue;
             buildHouse(level, site);
             s.wood -= HOUSE_WOOD;
@@ -92,8 +146,83 @@ public class Growth {
             d.setDirty();
             Simulation.tell(level, s.center, 120, Component.literal("[Dorf] " + s.name
                     + " wächst: ein neues Haus ist entstanden.").withStyle(ChatFormatting.GREEN));
-            return; // höchstens ein Haus pro Durchlauf
+            return;
         }
+    }
+
+    /** Baut das nächste Bauwerk des Dorfplans, falls das Dorf es sich leisten kann. */
+    private boolean buildPlanned(ServerLevel level, SettlementData d, Settlement s) {
+        double b = baseAngle(s);
+        // Farm im Farmgebiet
+        if (!built(d, s, FARM) && s.population >= 4 && s.wood >= 10) {
+            BlockPos o = findSite(level, s, 11, 11, b + Math.toRadians(220), b + Math.toRadians(350), 22, 34, 2);
+            if (o == null) return false;
+            buildFarm(level, o);
+            return finish(level, d, s, FARM, o, 10, 0, 0, "ein Farmgebiet");
+        }
+        // Königshalle in der Dorfmitte
+        if (!built(d, s, KEEP) && s.population >= 8 && s.wood >= 40 && s.iron >= 10) {
+            BlockPos o = findSite(level, s, 11, 11, 0, Math.PI * 2, 8, 18, 2);
+            if (o == null) return false;
+            buildKeep(level, o, s);
+            return finish(level, d, s, KEEP, o, 40, 10, 0, "eine Königshalle");
+        }
+        // Kaserne im Militärgebiet
+        if (built(d, s, KEEP) && !built(d, s, BARRACKS) && s.population >= 10 && s.wood >= 30 && s.iron >= 15) {
+            BlockPos o = findSite(level, s, 9, 7, b + Math.toRadians(150), b + Math.toRadians(210), 18, 30, 2);
+            if (o == null) return false;
+            buildBarracks(level, o);
+            return finish(level, d, s, BARRACKS, o, 30, 15, 0, "eine Kaserne");
+        }
+        // Wachtürme nur bei reichen Dörfern
+        if (built(d, s, BARRACKS) && Equipment.tier(s) >= 2 && s.wood >= 20 && s.iron >= 25 && s.gold >= 3) {
+            for (int i = 0; i < 4; i++) {
+                if (built(d, s, TOWER0 + i)) continue;
+                double a = b + Math.toRadians(25 + 90 * i);
+                BlockPos o = findSite(level, s, 5, 5, a - 0.25, a + 0.25, 34, 44, 3);
+                if (o == null) return false;
+                buildTower(level, o);
+                return finish(level, d, s, TOWER0 + i, o, 20, 25, 3, "einen Wachturm");
+            }
+        }
+        return false;
+    }
+
+    private boolean finish(ServerLevel level, SettlementData d, Settlement s, int kind, BlockPos o,
+                           int wood, int iron, int gold, String what) {
+        s.wood -= wood;
+        s.iron -= iron;
+        s.gold -= gold;
+        d.relations.put(bkey(kind, s), encode(o.getX() - s.center.getX(), o.getZ() - s.center.getZ()));
+        d.setDirty();
+        Simulation.tell(level, s.center, 160, Component.literal("[Dorf] " + s.name + " baut " + what + ".")
+                .withStyle(ChatFormatting.GREEN));
+        return true;
+    }
+
+    /** Stellt den König in die Halle, falls er fehlt. */
+    private boolean spawnKing(ServerLevel level, SettlementData d, Settlement s) {
+        int v = d.relations.getOrDefault(bkey(KEEP, s), 0);
+        if (v == 0) return false;
+        BlockPos o = decode(s, v);
+        BlockPos at = new BlockPos(o.getX() + 5, 0, o.getZ() + 2);
+        if (!level.hasChunkAt(at)) return false;
+        for (Villager k : level.getEntitiesOfClass(Villager.class, new AABB(at).inflate(40))) {
+            if (k.getPersistentData().getBoolean("vw_king")) return false;
+        }
+        int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, at.getX(), at.getZ());
+        Villager king = EntityType.VILLAGER.create(level);
+        if (king == null) return false;
+        king.moveTo(at.getX() + 0.5, y, at.getZ() + 0.5, 0f, 0f);
+        king.getPersistentData().putBoolean("vw_king", true);
+        king.setCustomName(Component.literal("König von " + s.name).withStyle(ChatFormatting.GOLD));
+        king.setCustomNameVisible(true);
+        king.setPersistenceRequired();
+        king.setInvulnerable(true);
+        king.setNoAi(true);
+        king.finalizeSpawn(level, level.getCurrentDifficultyAt(king.blockPosition()), MobSpawnType.EVENT, null, null);
+        level.addFreshEntity(king);
+        return true;
     }
 
     private static boolean playerNear(ServerLevel level, BlockPos c) {
@@ -108,26 +237,47 @@ public class Growth {
         return st.is(BlockTags.DIRT) || st.is(BlockTags.SAND) || st.is(BlockTags.BASE_STONE_OVERWORLD);
     }
 
-    /** Sucht eine ebene, freie 5x5-Fläche rund ums Dorfzentrum. */
-    private BlockPos findSite(ServerLevel level, Settlement s, int houses) {
-        for (int attempt = 0; attempt < 24; attempt++) {
-            double ang = rnd.nextDouble() * Math.PI * 2;
-            int r = 12 + Math.min(28, houses * 2) + rnd.nextInt(8);
+    /**
+     * Sucht eine freie Fläche w x d im Winkelbereich [a0,a1] (Bogenmaß) und Abstand [r0,r1] vom Zentrum.
+     * tol = erlaubter Höhenunterschied. Gibt die Ecke (x0, höchste Bodenhöhe, z0) zurück.
+     */
+    private BlockPos findSite(ServerLevel level, Settlement s, int w, int dd, double a0, double a1, int r0, int r1, int tol) {
+        for (int attempt = 0; attempt < 30; attempt++) {
+            double ang = a0 + rnd.nextDouble() * (a1 - a0);
+            int r = r0 + rnd.nextInt(Math.max(1, r1 - r0 + 1));
             int x0 = s.center.getX() + (int) Math.round(Math.cos(ang) * r);
             int z0 = s.center.getZ() + (int) Math.round(Math.sin(ang) * r);
-            if (!level.hasChunkAt(new BlockPos(x0, 64, z0)) || !level.hasChunkAt(new BlockPos(x0 + 4, 64, z0 + 4))) continue;
-            int h = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x0, z0);
+            if (!level.hasChunkAt(new BlockPos(x0, 64, z0)) || !level.hasChunkAt(new BlockPos(x0 + w, 64, z0 + dd))) continue;
+            int min = Integer.MAX_VALUE, max = Integer.MIN_VALUE;
             boolean ok = true;
-            for (int dx = 0; dx < 5 && ok; dx++) {
-                for (int dz = 0; dz < 5 && ok; dz++) {
+            for (int dx = 0; dx < w && ok; dx++) {
+                for (int dz = 0; dz < dd && ok; dz++) {
                     int hh = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x0 + dx, z0 + dz);
-                    if (hh != h || !groundOk(level, new BlockPos(x0 + dx, hh - 1, z0 + dz))) ok = false;
-                    else if (!level.getBlockState(new BlockPos(x0 + dx, hh, z0 + dz)).isAir()) ok = false;
+                    min = Math.min(min, hh);
+                    max = Math.max(max, hh);
+                    if (!groundOk(level, new BlockPos(x0 + dx, hh - 1, z0 + dz))) ok = false;
                 }
             }
-            if (ok) return new BlockPos(x0, h, z0);
+            if (ok && max - min <= tol) return new BlockPos(x0, max, z0);
         }
         return null;
+    }
+
+    /** Macht die Fläche eben: Luft darüber, Fundament darunter. height = benötigte Höhe über dem Boden. */
+    private static void prepare(ServerLevel level, BlockPos o, int w, int d, int height) {
+        for (int dx = 0; dx < w; dx++) {
+            for (int dz = 0; dz < d; dz++) {
+                for (int dy = 0; dy < height; dy++) {
+                    BlockPos p = new BlockPos(o.getX() + dx, o.getY() + dy, o.getZ() + dz);
+                    if (!level.getBlockState(p).isAir()) put(level, p, Blocks.AIR.defaultBlockState());
+                }
+                for (int dy = 1; dy <= 8; dy++) {
+                    BlockPos p = new BlockPos(o.getX() + dx, o.getY() - dy, o.getZ() + dz);
+                    if (level.getBlockState(p).canOcclude()) break;
+                    put(level, p, Blocks.DIRT.defaultBlockState());
+                }
+            }
+        }
     }
 
     private static void put(ServerLevel level, BlockPos pos, BlockState st) {
@@ -169,5 +319,127 @@ public class Growth {
         put(level, foot.north(), bed.setValue(BedBlock.PART, BedPart.HEAD));
         // Licht
         put(level, new BlockPos(x0 + 3, y, z0 + 1), Blocks.TORCH.defaultBlockState());
+    }
+
+    private static void fill(ServerLevel level, int x0, int y0, int z0, int x1, int y1, int z1, BlockState st) {
+        for (int x = x0; x <= x1; x++)
+            for (int y = y0; y <= y1; y++)
+                for (int z = z0; z <= z1; z++) put(level, new BlockPos(x, y, z), st);
+    }
+
+    private static void door(ServerLevel level, BlockPos p, Direction facing) {
+        BlockState door = Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.FACING, facing);
+        put(level, p, door.setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER));
+        put(level, p.above(), door.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+    }
+
+    private static void bed(ServerLevel level, BlockPos foot) {
+        BlockState bed = Blocks.RED_BED.defaultBlockState().setValue(BedBlock.FACING, Direction.NORTH);
+        put(level, foot, bed.setValue(BedBlock.PART, BedPart.FOOT));
+        put(level, foot.north(), bed.setValue(BedBlock.PART, BedPart.HEAD));
+    }
+
+    /** Königshalle 11x11 aus Steinziegeln: Zinnen, Thron aus Gold, roter Teppich. */
+    private void buildKeep(ServerLevel level, BlockPos o, Settlement s) {
+        int x0 = o.getX(), y = o.getY(), z0 = o.getZ();
+        prepare(level, o, 11, 11, 10);
+        BlockState brick = Blocks.STONE_BRICKS.defaultBlockState();
+        fill(level, x0, y - 1, z0, x0 + 10, y - 1, z0 + 10, brick);
+        for (int dx = 0; dx < 11; dx++) {
+            for (int dz = 0; dz < 11; dz++) {
+                boolean edge = dx == 0 || dx == 10 || dz == 0 || dz == 10;
+                for (int dy = 0; dy < 5; dy++) put(level, new BlockPos(x0 + dx, y + dy, z0 + dz), edge ? brick : Blocks.AIR.defaultBlockState());
+                put(level, new BlockPos(x0 + dx, y + 5, z0 + dz), brick);
+                if (edge) {
+                    boolean corner = (dx == 0 || dx == 10) && (dz == 0 || dz == 10);
+                    if (corner) fill(level, x0 + dx, y + 6, z0 + dz, x0 + dx, y + 7, z0 + dz, brick);
+                    else if ((dx + dz) % 2 == 0) put(level, new BlockPos(x0 + dx, y + 6, z0 + dz), Blocks.STONE_BRICK_WALL.defaultBlockState());
+                }
+            }
+        }
+        BlockState pane = Blocks.GLASS_PANE.defaultBlockState();
+        for (int i : new int[]{3, 7}) {
+            put(level, new BlockPos(x0, y + 2, z0 + i), pane);
+            put(level, new BlockPos(x0 + 10, y + 2, z0 + i), pane);
+            put(level, new BlockPos(x0 + i, y + 2, z0), pane);
+        }
+        door(level, new BlockPos(x0 + 5, y, z0 + 10), Direction.SOUTH);
+        for (int dz = 2; dz <= 9; dz++) put(level, new BlockPos(x0 + 5, y, z0 + dz), Blocks.RED_CARPET.defaultBlockState());
+        put(level, new BlockPos(x0 + 5, y, z0 + 1), Blocks.GOLD_BLOCK.defaultBlockState());
+        put(level, new BlockPos(x0 + 5, y + 1, z0 + 1), Blocks.RED_BANNER.defaultBlockState());
+        BlockState torch = Blocks.TORCH.defaultBlockState();
+        for (int[] c : new int[][]{{1, 1}, {9, 1}, {1, 9}, {9, 9}, {1, 5}, {9, 5}}) put(level, new BlockPos(x0 + c[0], y, z0 + c[1]), torch);
+    }
+
+    /** Kaserne 9x7: Betten für die Soldaten. */
+    private void buildBarracks(ServerLevel level, BlockPos o) {
+        int x0 = o.getX(), y = o.getY(), z0 = o.getZ();
+        prepare(level, o, 9, 7, 8);
+        BlockState wall = Blocks.COBBLESTONE.defaultBlockState();
+        BlockState log = Blocks.SPRUCE_LOG.defaultBlockState();
+        BlockState roof = Blocks.SPRUCE_PLANKS.defaultBlockState();
+        fill(level, x0, y - 1, z0, x0 + 8, y - 1, z0 + 6, Blocks.SPRUCE_PLANKS.defaultBlockState());
+        for (int dx = 0; dx < 9; dx++) {
+            for (int dz = 0; dz < 7; dz++) {
+                boolean edge = dx == 0 || dx == 8 || dz == 0 || dz == 6;
+                boolean corner = (dx == 0 || dx == 8) && (dz == 0 || dz == 6);
+                for (int dy = 0; dy < 3; dy++) put(level, new BlockPos(x0 + dx, y + dy, z0 + dz), !edge ? Blocks.AIR.defaultBlockState() : (corner ? log : wall));
+                put(level, new BlockPos(x0 + dx, y + 3, z0 + dz), roof);
+            }
+        }
+        put(level, new BlockPos(x0, y + 1, z0 + 3), Blocks.GLASS_PANE.defaultBlockState());
+        put(level, new BlockPos(x0 + 8, y + 1, z0 + 3), Blocks.GLASS_PANE.defaultBlockState());
+        door(level, new BlockPos(x0 + 4, y, z0 + 6), Direction.SOUTH);
+        for (int x : new int[]{1, 3, 5, 7}) bed(level, new BlockPos(x0 + x, y, z0 + 2));
+        put(level, new BlockPos(x0 + 4, y, z0 + 4), Blocks.TORCH.defaultBlockState());
+        put(level, new BlockPos(x0 + 4, y + 4, z0 + 3), Blocks.RED_BANNER.defaultBlockState());
+    }
+
+    /** Farm 11x11: Zaun, Wasserloch in der Mitte, Weizen und Karotten. */
+    private void buildFarm(ServerLevel level, BlockPos o) {
+        int x0 = o.getX(), y = o.getY(), z0 = o.getZ();
+        prepare(level, o, 11, 11, 3);
+        for (int dx = 0; dx < 11; dx++) {
+            for (int dz = 0; dz < 11; dz++) {
+                BlockPos g = new BlockPos(x0 + dx, y - 1, z0 + dz);
+                boolean edge = dx == 0 || dx == 10 || dz == 0 || dz == 10;
+                if (edge) {
+                    put(level, g, Blocks.DIRT.defaultBlockState());
+                    put(level, g.above(), dx == 5 && dz == 10 ? Blocks.OAK_FENCE_GATE.defaultBlockState() : Blocks.OAK_FENCE.defaultBlockState());
+                } else if (dx == 5 && dz == 5) {
+                    put(level, g, Blocks.WATER.defaultBlockState());
+                } else {
+                    put(level, g, Blocks.FARMLAND.defaultBlockState());
+                    BlockState crop = (dz % 2 == 0 ? Blocks.WHEAT : Blocks.CARROTS).defaultBlockState()
+                            .setValue(BlockStateProperties.AGE_7, 3 + rnd.nextInt(5));
+                    put(level, g.above(), crop);
+                }
+            }
+        }
+    }
+
+    /** Wachturm 5x5, 11 Blöcke hoch, mit Leiter und Zinnen; oben stehen später die Bogenschützen. */
+    private void buildTower(ServerLevel level, BlockPos o) {
+        int x0 = o.getX(), y = o.getY(), z0 = o.getZ();
+        prepare(level, o, 5, 5, 14);
+        BlockState brick = Blocks.STONE_BRICKS.defaultBlockState();
+        fill(level, x0, y - 1, z0, x0 + 4, y - 1, z0 + 4, Blocks.COBBLESTONE.defaultBlockState());
+        for (int dx = 0; dx < 5; dx++) {
+            for (int dz = 0; dz < 5; dz++) {
+                boolean edge = dx == 0 || dx == 4 || dz == 0 || dz == 4;
+                boolean corner = (dx == 0 || dx == 4) && (dz == 0 || dz == 4);
+                for (int dy = 0; dy < 9; dy++) put(level, new BlockPos(x0 + dx, y + dy, z0 + dz), edge ? brick : Blocks.AIR.defaultBlockState());
+                if (dx != 1 || dz != 1) put(level, new BlockPos(x0 + dx, y + 9, z0 + dz), brick);
+                if (edge) {
+                    put(level, new BlockPos(x0 + dx, y + 10, z0 + dz), corner ? brick : Blocks.STONE_BRICK_WALL.defaultBlockState());
+                    if (corner) put(level, new BlockPos(x0 + dx, y + 11, z0 + dz), Blocks.TORCH.defaultBlockState());
+                }
+            }
+        }
+        put(level, new BlockPos(x0 + 2, y, z0 + 4), Blocks.AIR.defaultBlockState());
+        put(level, new BlockPos(x0 + 2, y + 1, z0 + 4), Blocks.AIR.defaultBlockState());
+        BlockState ladder = Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING, Direction.EAST);
+        for (int dy = 0; dy <= 9; dy++) put(level, new BlockPos(x0 + 1, y + dy, z0 + 1), ladder);
+        put(level, new BlockPos(x0 + 3, y, z0 + 3), Blocks.TORCH.defaultBlockState());
     }
 }

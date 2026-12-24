@@ -85,12 +85,12 @@
            SettlementData data = SettlementData.get(level);
            for (ServerPlayer p : level.players()) {
                AABB box = p.getBoundingBox().inflate(80);
-               List<Villager> villagers = level.getEntitiesOfClass(Villager.class, box);
+               List<Villager> villagers = villagers(level, box);
                for (Villager v : villagers) {
                    BlockPos pos = v.blockPosition();
                    Settlement home = covering(data, pos);
                    // Liegt ein Dorfbewohner nahe bei einem Dorf, gehört er dazu (Dorf wächst mit). Berühren sich zwei Dörfer, verschmelzen sie.
-                   for (Villager o : level.getEntitiesOfClass(Villager.class, new AABB(pos).inflate(LINK_DISTANCE))) {
+                   for (Villager o : villagers(level, new AABB(pos).inflate(LINK_DISTANCE))) {
                        if (o == v) continue;
                        Settlement other = covering(data, o.blockPosition());
                        if (other == null) continue;
@@ -102,7 +102,7 @@
                        }
                    }
                    if (home == null) {
-                       int pop = Math.max(3, level.getEntitiesOfClass(Villager.class, new AABB(pos).inflate(48)).size());
+                       int pop = Math.max(3, villagers(level, new AABB(pos).inflate(48)).size());
                        String name = PREFIX[rnd.nextInt(PREFIX.length)] + SUFFIX[rnd.nextInt(SUFFIX.length)];
                        Settlement s = new Settlement(UUID.randomUUID(), name, pos, pop, data.settlements.size() % COLORS.length);
                        s.soldiers = Math.max(1, pop / 4);
@@ -118,7 +118,7 @@
            for (Settlement s : new ArrayList<>(data.settlements)) {
                if (level.hasChunkAt(s.center)) {
                    int reach = Math.min(200, Math.max(64, radius(data, s)));
-                   int real = level.getEntitiesOfClass(Villager.class, new AABB(s.center).inflate(reach)).size();
+                   int real = villagers(level, new AABB(s.center).inflate(reach)).size();
                    if (real > 0 && real != s.population) {
                        s.population = real;
                        data.setDirty();
@@ -198,6 +198,15 @@
                }
            }
            return best;
+       }
+
+       /** Dorfbewohner ohne den König (der zählt nicht zur Bevölkerung). */
+       static List<Villager> villagers(ServerLevel level, AABB box) {
+           List<Villager> list = new ArrayList<>();
+           for (Villager v : level.getEntitiesOfClass(Villager.class, box)) {
+               if (!v.getPersistentData().getBoolean("vw_king")) list.add(v);
+           }
+           return list;
        }
 
        static double horizDistSq(BlockPos a, BlockPos b) {
