@@ -90,7 +90,7 @@ public class Growth {
     // ------------------------------------------------------------------ Dorfplan
     // Bauwerke werden als Versatz zum Dorfzentrum in relations abgelegt: "B<art>:<id>" (0 = nicht gebaut)
     static final int KEEP = 0, BARRACKS = 1, FARM = 2, TOWER0 = 3; // Türme: 3..6
-    static final int KINDS = 7;
+    static final int WALL0 = 7; // Mauerabschnitte: 7..10
 
     private static String bkey(int kind, Settlement s) { return "B" + kind + ":" + s.id; }
 
@@ -132,6 +132,7 @@ public class Growth {
     private void grow(ServerLevel level) {
         SettlementData d = SettlementData.get(level);
         for (Settlement s : d.settlements) {
+            if (s.owner != null) continue;               // dein Dorf baust du selbst
             if (!playerNear(level, s.center)) continue;
             if (buildPlanned(level, d, s)) return;       // höchstens ein Bauwerk pro Durchlauf
             if (spawnKing(level, d, s)) continue;
@@ -174,15 +175,28 @@ public class Growth {
             buildBarracks(level, o);
             return finish(level, d, s, BARRACKS, o, 30, 15, 0, "eine Kaserne");
         }
-        // Wachtürme nur bei reichen Dörfern
-        if (built(d, s, BARRACKS) && Equipment.tier(s) >= 2 && s.wood >= 20 && s.iron >= 25 && s.gold >= 3) {
-            for (int i = 0; i < 4; i++) {
-                if (built(d, s, TOWER0 + i)) continue;
-                double a = b + Math.toRadians(25 + 90 * i);
-                BlockPos o = findSite(level, s, 5, 5, a - 0.25, a + 0.25, 34, 44, 3);
-                if (o == null) return false;
-                buildTower(level, o);
-                return finish(level, d, s, TOWER0 + i, o, 20, 25, 3, "einen Wachturm");
+        // Sehr reiche Dörfer: höchstens 2 Wachtürme und bis zu 4 Mauerabschnitte
+        if (built(d, s, BARRACKS) && Equipment.tier(s) >= 3) {
+            if (s.wood >= 20 && s.iron >= 25 && s.gold >= 3) {
+                for (int i = 0; i < 2; i++) {
+                    if (built(d, s, TOWER0 + i)) continue;
+                    double a = b + Math.toRadians(25 + 90 * i);
+                    BlockPos o = findSite(level, s, 5, 5, a - 0.25, a + 0.25, 34, 44, 3);
+                    if (o == null) break;
+                    buildTower(level, o);
+                    return finish(level, d, s, TOWER0 + i, o, 20, 25, 3, "einen Wachturm");
+                }
+            }
+            if (towerCount(d, s) >= 1 && s.wood >= 25 && s.iron >= 30 && s.gold >= 5) {
+                for (int i = 0; i < 4; i++) {
+                    if (built(d, s, WALL0 + i)) continue;
+                    double a = b + Math.toRadians(70 + 90 * i);
+                    boolean alongZ = Math.abs(Math.cos(a)) > Math.abs(Math.sin(a));
+                    BlockPos o = findSite(level, s, alongZ ? 2 : 13, alongZ ? 13 : 2, a - 0.2, a + 0.2, 36, 44, 3);
+                    if (o == null) break;
+                    buildWall(level, o, alongZ);
+                    return finish(level, d, s, WALL0 + i, o, 25, 30, 5, "einen Mauerabschnitt");
+                }
             }
         }
         return false;
@@ -441,5 +455,20 @@ public class Growth {
         BlockState ladder = Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING, Direction.EAST);
         for (int dy = 0; dy <= 9; dy++) put(level, new BlockPos(x0 + 1, y + dy, z0 + 1), ladder);
         put(level, new BlockPos(x0 + 3, y, z0 + 3), Blocks.TORCH.defaultBlockState());
+    }
+
+    /** Mauerabschnitt: 13 lang, 2 dick, 4 hoch, mit Wehrgang und Zinnen. */
+    private void buildWall(ServerLevel level, BlockPos o, boolean alongZ) {
+        int w = alongZ ? 2 : 13, dd = alongZ ? 13 : 2;
+        prepare(level, o, w, dd, 8);
+        BlockState brick = Blocks.STONE_BRICKS.defaultBlockState();
+        for (int dx = 0; dx < w; dx++) {
+            for (int dz = 0; dz < dd; dz++) {
+                int along = alongZ ? dz : dx, across = alongZ ? dx : dz;
+                put(level, new BlockPos(o.getX() + dx, o.getY() - 1, o.getZ() + dz), brick);
+                for (int dy = 0; dy < 5; dy++) put(level, new BlockPos(o.getX() + dx, o.getY() + dy, o.getZ() + dz), brick);
+                if (across == 0 && along % 2 == 0) put(level, new BlockPos(o.getX() + dx, o.getY() + 5, o.getZ() + dz), Blocks.STONE_BRICK_WALL.defaultBlockState());
+            }
+        }
     }
 }
