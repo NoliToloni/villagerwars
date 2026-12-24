@@ -158,6 +158,15 @@ public class War {
             if (d.ids.contains(ent.getUUID())) return;
         }
         e.setCanceled(true);
+        // übrig gebliebener Verteidiger (Neustart): den Soldaten dem Dorf zurückgeben
+        MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
+        if (server == null || !ent.getPersistentData().hasUUID("vw_home")) return;
+        SettlementData data = SettlementData.get(server.overworld());
+        Settlement home = data.byId(ent.getPersistentData().getUUID("vw_home"));
+        if (home != null && home.soldiers < Settlement.MAX_SOLDIERS) {
+            home.soldiers++;
+            data.setDirty();
+        }
     }
 
     /** Im Krieg bleibt die Beziehung feindlich, damit die KI nicht von selbst Frieden macht. */
@@ -276,11 +285,15 @@ public class War {
             int h = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
             mob.moveTo(x + 0.5, h, z + 0.5, rnd.nextFloat() * 360f, 0f);
             mob.getPersistentData().putBoolean("vw_def", true);
+            mob.getPersistentData().putUUID("vw_home", y.id);
             mob.setPersistenceRequired();
             def.ids.add(mob.getUUID());
             mob.finalizeSpawn(level, level.getCurrentDifficultyAt(mob.blockPosition()), MobSpawnType.EVENT, null, null);
             Equipment.apply(mob, y, rnd, true);
-            level.addFreshEntity(mob);
+            if (!level.addFreshEntity(mob)) {
+                def.ids.remove(mob.getUUID());
+                continue;
+            }
             sb.addPlayerToTeam(mob.getScoreboardName(), team);
         }
     }

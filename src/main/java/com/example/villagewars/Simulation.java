@@ -229,7 +229,7 @@
 
                // Rekrutierung
                int cap = Math.min(Settlement.MAX_SOLDIERS, (int) Math.ceil(s.population * 0.6));
-               for (int i = 0; i < 2 && s.owner == null && s.soldiers < cap && s.iron >= 5 && s.food >= 15 && s.gold >= 1; i++) {
+               for (int i = 0; i < 2 && s.owner == null && s.soldiers < cap && s.iron >= 5 && s.food >= s.population * 6.0 + 15 && s.gold >= 1; i++) {
                    s.soldiers++;
                    s.iron -= 5;
                    s.food -= 10;
@@ -277,7 +277,7 @@
                Settlement target = null;
                int worst = WAR_THRESHOLD;
                for (Settlement b : list) {
-                   if (b == a || horizDistSq(a.center, b.center) > (double) WAR_RANGE * WAR_RANGE) continue;
+                   if (b == a || b.owner != null || horizDistSq(a.center, b.center) > (double) WAR_RANGE * WAR_RANGE) continue;
                    int rel = data.getRelation(a, b);
                    if (rel <= worst && a.strength() >= b.strength() * 0.8) {
                        worst = rel;
