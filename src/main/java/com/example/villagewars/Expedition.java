@@ -21,6 +21,8 @@
        public final List<UUID> defEntities = new ArrayList<>();
        public int defendersDeployed;
        public long lastPlayerSeen;
+       public long breachSince;       // Angreifer stehen im Dorf, niemand verteidigt
+       public boolean warned;
 
        public Expedition(UUID id, UUID from, UUID to, int attackers, long startTick, long travelTicks) {
            this.id = id;

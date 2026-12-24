@@ -9,6 +9,7 @@
    import net.minecraft.server.level.ServerPlayer;
    import net.minecraft.util.RandomSource;
    import net.minecraft.world.entity.Entity;
+   import net.minecraft.world.entity.LivingEntity;
    import net.minecraft.world.entity.EntityType;
    import net.minecraft.world.entity.Mob;
    import net.minecraft.world.entity.MobSpawnType;
@@ -277,9 +278,14 @@
                Settlement target = null;
                int worst = WAR_THRESHOLD;
                for (Settlement b : list) {
-                   if (b == a || b.owner != null || horizDistSq(a.center, b.center) > (double) WAR_RANGE * WAR_RANGE) continue;
+                   if (b == a || horizDistSq(a.center, b.center) > (double) WAR_RANGE * WAR_RANGE) continue;
+                   // Spielerdörfer nur angreifen, wenn der Besitzer online ist (er soll reagieren können)
+                   if (b.owner != null && level.getServer().getPlayerList().getPlayer(b.owner) == null) continue;
                    int rel = data.getRelation(a, b);
-                   if (rel <= worst && a.strength() >= b.strength() * 0.8) {
+                   double bStrength = b.owner != null
+                           ? Math.max(1, War.ownTroops(level, b.center, b.owner, 100)) * 1.5
+                           : b.strength();
+                   if (rel <= worst && a.strength() >= bStrength * 0.8) {
                        worst = rel;
                        target = b;
                    }
@@ -308,6 +314,11 @@
                    .append(Component.literal(" (Ankunft in ca. " + (travel / 1200) + " Min.)").withStyle(ChatFormatting.GRAY));
            tell(level, from.center, 500, msg);
            tell(level, to.center, 500, msg);
+           if (to.owner != null) {
+               ServerPlayer ow = level.getServer().getPlayerList().getPlayer(to.owner);
+               if (ow != null) ow.sendSystemMessage(Component.literal("[Dorfkrieg] ACHTUNG: " + from.name
+                       + " greift dein Dorf " + to.name + " an! Verteidige es mit deinen Soldaten.").withStyle(ChatFormatting.RED));
+           }
        }
 
        // ------------------------------------------------------------------ Feldzüge
@@ -330,6 +341,28 @@
 
                if (!ex.real) {
                    if (now - ex.startTick >= ex.travelTicks) {
+                       if (to.owner != null) {
+                           ServerPlayer ow = level.getServer().getPlayerList().getPlayer(to.owner);
+                           if (ow == null) { // Besitzer offline: Angreifer ziehen ab
+                               from.soldiers += ex.attackers;
+                               it.remove();
+                               data.setDirty();
+                               continue;
+                           }
+                           if (playerNear) startRealBattle(level, ex, from, to);
+                           else {
+                               if (!ex.warned) {
+                                   ex.warned = true;
+                                   ex.breachSince = now;
+                                   ow.sendSystemMessage(Component.literal("[Dorfkrieg] Die Angreifer stehen vor " + to.name
+                                           + "! In 5 Minuten fällt das Dorf, wenn du nicht kommst.").withStyle(ChatFormatting.RED));
+                               } else if (now - ex.breachSince > 6000) {
+                                   fall(level, data, ex, from, to, ex.attackers);
+                                   it.remove();
+                               }
+                           }
+                           continue;
+                       }
                        if (playerNear) startRealBattle(level, ex, from, to);
                        else {
                            resolve(level, data, ex, from, to, ex.attackers, 0);
@@ -341,6 +374,32 @@
                }
 
                // --- echtes Gefecht ---
+               if (to.owner != null) {
+                   int atk = countAlive(level, ex.atkEntities);
+                   boolean online = level.getServer().getPlayerList().getPlayer(to.owner) != null;
+                   if (!online) { // Besitzer weg: Kampf abbrechen
+                       discardAll(level, ex);
+                       from.soldiers += atk;
+                       it.remove();
+                       data.setDirty();
+                       continue;
+                   }
+                   if (atk == 0) {
+                       outcome(level, data, ex, from, to, false, 0);
+                       it.remove();
+                       continue;
+                   }
+                   boolean held = War.ownTroops(level, to.center, to.owner, 60) > 0 || playerWithin(level, to.center, 30);
+                   if (held || !attackersNear(level, ex, to.center, 30)) ex.breachSince = 0;
+                   else if (ex.breachSince == 0) ex.breachSince = now;
+                   boolean breached = ex.breachSince != 0 && now - ex.breachSince > 400;
+                   if (breached || now - ex.lastPlayerSeen > 600) {
+                       discardAll(level, ex);
+                       fall(level, data, ex, from, to, atk);
+                       it.remove();
+                   }
+                   continue;
+               }
                int aliveAtk = countAlive(level, ex.atkEntities);
                int aliveDef = countAlive(level, ex.defEntities);
 
@@ -376,6 +435,19 @@
                    data.setDirty();
                }
            }
+       }
+
+       /** Ein Spielerdorf wurde besiegt: es wird geplündert und ist wieder unabhängig. */
+       void fall(ServerLevel level, SettlementData data, Expedition ex, Settlement from, Settlement to, int survivors) {
+           String ownerName = to.ownerName;
+           to.owner = null;
+           to.ownerName = "";
+           to.soldiers = 2;
+           outcome(level, data, ex, from, to, true, Math.max(1, survivors));
+           level.getServer().getPlayerList().broadcastSystemMessage(Component.literal("[Dorfkrieg] ")
+                   .withStyle(ChatFormatting.DARK_RED).append(Component.literal(from.name + " hat " + to.name
+                   + " erobert! " + ownerName + " hat das Dorf verloren.").withStyle(ChatFormatting.GRAY)), false);
+           data.setDirty();
        }
 
        /** Abstrakter Kampf ohne Spieler in der Nähe. */
@@ -458,8 +530,40 @@
                if (!ex.real) continue;
                Settlement to = data.byId(ex.to);
                if (to == null) continue;
+               if (to.owner != null) {
+                   steerAgainstOwner(level, ex, to);
+                   continue;
+               }
                for (UUID id : ex.atkEntities) steer(level, id, ex.defEntities, to.center, true);
                for (UUID id : ex.defEntities) steer(level, id, ex.atkEntities, to.center, false);
+           }
+       }
+
+       /** Angreifer gehen auf den Besitzer und dessen Rekruten los, sonst marschieren sie ins Dorf. */
+       void steerAgainstOwner(ServerLevel level, Expedition ex, Settlement to) {
+           ServerPlayer ow = level.getServer().getPlayerList().getPlayer(to.owner);
+           for (UUID id : ex.atkEntities) {
+               Entity e = level.getEntity(id);
+               if (!(e instanceof Mob mob) || !mob.isAlive()) continue;
+               LivingEntity best = null;
+               double bd = 40.0 * 40.0;
+               if (ow != null && !ow.isCreative() && !ow.isSpectator() && mob.distanceToSqr(ow) < bd) {
+                   best = ow;
+                   bd = mob.distanceToSqr(ow);
+               }
+               for (Mob m : level.getEntitiesOfClass(Mob.class, mob.getBoundingBox().inflate(40))) {
+                   if (!m.isAlive() || !to.owner.equals(War.ownerOf(m))) continue;
+                   double dd = mob.distanceToSqr(m);
+                   if (dd < bd) {
+                       bd = dd;
+                       best = m;
+                   }
+               }
+               if (best != null) {
+                   mob.setTarget(best);
+                   continue;
+               }
+               steer(level, id, List.of(), to.center, true);
            }
        }
 
