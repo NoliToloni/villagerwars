@@ -22,6 +22,8 @@ import java.util.Optional;
 /** Alle Spieleraktionen (werden vom Menü aufgerufen). */
 public class Actions {
     public static final int RANGE = 120;
+    public static final int TAX_POP = 20;
+    public static final double TAX_RATE = 0.30;
     public static final int GIFT = 1, SUPPORT = 2, HIRE1 = 3, HIRE3 = 4, CLAIM = 5, COLLECT = 6, DECLARE = 7, PEACE = 8, FOCUS = 9;
 
     public record Result(boolean ok, String msg) {}
@@ -169,19 +171,20 @@ public class Actions {
 
     private static Result collect(ServerPlayer p, SettlementData d, Settlement s) {
         if (s.owner == null || !s.owner.equals(p.getUUID())) return fail(s.name + " gehört nicht dir.");
-        // kleiner Zoll: nur 5 % der Vorräte
-        int g = (int) (s.gold * 0.05);
-        int i = (int) (s.iron * 0.05);
-        int b = Math.min(64, (int) (s.food * 0.05) / 4);
-        if (g + i + b == 0) return fail("Im Lager ist noch nichts Abholbares.");
-        s.gold -= g;
-        s.iron -= i;
-        s.food -= b * 4;
+        if (s.population < TAX_POP) return fail("Steuern gibt es erst ab " + TAX_POP + " Einwohnern (jetzt " + s.population + ").");
+        int g = (int) s.taxGold, i = (int) s.taxIron, w = (int) s.taxWood;
+        int b = Math.min(64, (int) s.taxFood / 4);
+        if (g + i + w + b == 0) return fail("Die Steuerkasse ist noch leer.");
+        s.taxGold -= g;
+        s.taxIron -= i;
+        s.taxWood -= w;
+        s.taxFood -= b * 4;
         give(p, Items.GOLD_INGOT, g);
         give(p, Items.IRON_INGOT, i);
+        give(p, Items.OAK_LOG, w);
         give(p, Items.BREAD, b);
         d.setDirty();
-        return ok("Abgeholt: " + g + " Gold, " + i + " Eisen, " + b + " Brot.");
+        return ok("Steuern (30 % der Erträge): " + g + " Gold, " + i + " Eisen, " + w + " Holz, " + b + " Brot.");
     }
 
     // ------------------------------------------------------------------ Helfer
