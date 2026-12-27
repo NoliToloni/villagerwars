@@ -187,16 +187,19 @@ public class Growth {
                     return finish(level, d, s, TOWER0 + i, o, 20, 25, 3, "einen Wachturm");
                 }
             }
-            if (towerCount(d, s) >= 1 && s.wood >= 25 && s.iron >= 30 && s.gold >= 5) {
-                for (int i = 0; i < 4; i++) {
-                    if (built(d, s, WALL0 + i)) continue;
-                    double a = b + Math.toRadians(70 + 90 * i);
-                    boolean alongZ = Math.abs(Math.cos(a)) > Math.abs(Math.sin(a));
-                    BlockPos o = findSite(level, s, alongZ ? 2 : 13, alongZ ? 13 : 2, a - 0.2, a + 0.2, 36, 44, 3);
-                    if (o == null) break;
-                    buildWall(level, o, alongZ);
-                    return finish(level, d, s, WALL0 + i, o, 25, 30, 5, "einen Mauerabschnitt");
+            int seg = d.relations.getOrDefault("WN:" + s.id, 0);
+            if (seg < WALL_SEGMENTS && towerCount(d, s) >= 1 && s.wood >= 10 && s.iron >= 20 && s.gold >= 2) {
+                if (!buildWallSegment(level, s, seg)) return false;
+                s.wood -= 10;
+                s.iron -= 20;
+                s.gold -= 2;
+                d.relations.put("WN:" + s.id, seg + 1);
+                d.setDirty();
+                if (seg + 1 == WALL_SEGMENTS) {
+                    Simulation.tell(level, s.center, 160, Component.literal("[Dorf] " + s.name
+                            + " hat die Stadtmauer fertiggestellt.").withStyle(ChatFormatting.GREEN));
                 }
+                return true;
             }
         }
         return false;
@@ -457,18 +460,32 @@ public class Growth {
         put(level, new BlockPos(x0 + 3, y, z0 + 3), Blocks.TORCH.defaultBlockState());
     }
 
-    /** Mauerabschnitt: 13 lang, 2 dick, 4 hoch, mit Wehrgang und Zinnen. */
-    private void buildWall(ServerLevel level, BlockPos o, boolean alongZ) {
-        int w = alongZ ? 2 : 13, dd = alongZ ? 13 : 2;
-        prepare(level, o, w, dd, 8);
+    static final int WALL_SEGMENTS = 18;
+    static final int WALL_RADIUS = 40;
+
+    /** Ein Stück der Stadtmauer: folgt dem Gelände, 5 hoch, 2 dick; Segment 0 enthält ein Tor. */
+    private boolean buildWallSegment(ServerLevel level, Settlement s, int idx) {
+        double b = baseAngle(s);
+        double a0 = b + Math.PI * 2 * idx / WALL_SEGMENTS, a1 = b + Math.PI * 2 * (idx + 1) / WALL_SEGMENTS;
+        double x0 = s.center.getX() + Math.cos(a0) * WALL_RADIUS, z0 = s.center.getZ() + Math.sin(a0) * WALL_RADIUS;
+        double x1 = s.center.getX() + Math.cos(a1) * WALL_RADIUS, z1 = s.center.getZ() + Math.sin(a1) * WALL_RADIUS;
+        int steps = (int) Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(z1 - z0))) + 1;
+        for (int i = 0; i <= steps; i++) {
+            int x = (int) Math.round(x0 + (x1 - x0) * i / steps), z = (int) Math.round(z0 + (z1 - z0) * i / steps);
+            if (!level.hasChunkAt(new BlockPos(x, 64, z)) || !level.hasChunkAt(new BlockPos(x + 1, 64, z + 1))) return false;
+        }
         BlockState brick = Blocks.STONE_BRICKS.defaultBlockState();
-        for (int dx = 0; dx < w; dx++) {
-            for (int dz = 0; dz < dd; dz++) {
-                int along = alongZ ? dz : dx, across = alongZ ? dx : dz;
-                put(level, new BlockPos(o.getX() + dx, o.getY() - 1, o.getZ() + dz), brick);
-                for (int dy = 0; dy < 5; dy++) put(level, new BlockPos(o.getX() + dx, o.getY() + dy, o.getZ() + dz), brick);
-                if (across == 0 && along % 2 == 0) put(level, new BlockPos(o.getX() + dx, o.getY() + 5, o.getZ() + dz), Blocks.STONE_BRICK_WALL.defaultBlockState());
+        for (int i = 0; i <= steps; i++) {
+            if (idx == 0 && i >= steps / 2 - 2 && i <= steps / 2 + 2) continue; // Tor
+            int x = (int) Math.round(x0 + (x1 - x0) * i / steps), z = (int) Math.round(z0 + (z1 - z0) * i / steps);
+            int[][] cells = {{x, z}, {x + 1, z}, {x, z + 1}};
+            for (int[] c : cells) {
+                int h = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, c[0], c[1]);
+                if (!groundOk(level, new BlockPos(c[0], h - 1, c[1]))) continue;
+                for (int dy = 0; dy < 5; dy++) put(level, new BlockPos(c[0], h + dy, c[1]), brick);
+                if (c[0] == x && c[1] == z && i % 2 == 0) put(level, new BlockPos(c[0], h + 5, c[1]), Blocks.STONE_BRICK_WALL.defaultBlockState());
             }
         }
+        return true;
     }
 }
