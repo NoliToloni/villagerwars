@@ -117,6 +117,7 @@ public class Actions {
 
         s.owner = p.getUUID();
         s.ownerName = p.getGameProfile().getName();
+        s.soldiers = 0; // dein Heer rekrutierst du selbst, das Dorf stellt keine Soldaten
         d.setRep(p.getUUID(), s, 100);
         War.endWars(d, s);
         d.setDirty();
@@ -168,9 +169,10 @@ public class Actions {
 
     private static Result collect(ServerPlayer p, SettlementData d, Settlement s) {
         if (s.owner == null || !s.owner.equals(p.getUUID())) return fail(s.name + " gehört nicht dir.");
-        int g = (int) (s.gold * 0.5);
-        int i = (int) (s.iron * 0.4);
-        int b = Math.min(64, (int) (s.food * 0.3) / 4);
+        // kleiner Zoll: nur 5 % der Vorräte
+        int g = (int) (s.gold * 0.05);
+        int i = (int) (s.iron * 0.05);
+        int b = Math.min(64, (int) (s.food * 0.05) / 4);
         if (g + i + b == 0) return fail("Im Lager ist noch nichts Abholbares.");
         s.gold -= g;
         s.iron -= i;
