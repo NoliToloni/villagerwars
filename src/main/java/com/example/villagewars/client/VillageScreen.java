@@ -51,7 +51,7 @@ public class VillageScreen extends Screen {
 
         if (info.mine) {
             add(x1, y, w, 20, "Hand-Item einlagern", Actions.GIFT, 0, true);
-            add(x2, y, w, 20, "Vorräte abholen", Actions.COLLECT, 0, true);
+            add(x2, y, w, 20, "Steuern (ab 20 Einw.)", Actions.COLLECT, 0, true);
 
             int ny = top + 80;
             for (int i = 0; i < info.neighbours.size(); i++) {

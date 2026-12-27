@@ -220,10 +220,20 @@
            SettlementData data = SettlementData.get(level);
            for (Settlement s : data.settlements) {
                // Produktion
-               s.food += s.population * 2.0;
-               s.wood += s.population * 0.8;
-               s.iron += s.population * 0.3;
-               s.gold += s.population * 0.2;
+               double yf = s.population * 2.0, yw = s.population * 0.8, yi = s.population * 0.3, yg = s.population * 0.2;
+               // Ab 20 Einwohnern fließen 30 % der Erträge in die Steuerkasse des Anführers
+               boolean taxed = s.owner != null && s.population >= Actions.TAX_POP;
+               double keep = taxed ? 1.0 - Actions.TAX_RATE : 1.0;
+               s.food += yf * keep;
+               s.wood += yw * keep;
+               s.iron += yi * keep;
+               s.gold += yg * keep;
+               if (taxed) {
+                   s.taxFood = Math.min(1500, s.taxFood + yf * Actions.TAX_RATE);
+                   s.taxWood = Math.min(1500, s.taxWood + yw * Actions.TAX_RATE);
+                   s.taxIron = Math.min(600, s.taxIron + yi * Actions.TAX_RATE);
+                   s.taxGold = Math.min(300, s.taxGold + yg * Actions.TAX_RATE);
+               }
                // Verbrauch
                s.food -= s.population * 1.0 + s.soldiers * 1.5;
 

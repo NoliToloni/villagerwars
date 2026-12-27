@@ -15,6 +15,8 @@ public class Settlement {
     public int colorIndex;
 
     public double food = 60, wood = 20, iron = 10, gold = 3;
+    /** Steuerkasse: 30 % der Tageserträge, solange das Dorf einem Spieler gehört und mind. 20 Einwohner hat. */
+    public double taxFood, taxWood, taxIron, taxGold;
     public int population;
     public int soldiers;
     public long lastWarTick = -100000;
@@ -51,6 +53,10 @@ public class Settlement {
         t.putDouble("iron", iron);
         t.putDouble("gold", gold);
         t.putInt("pop", population);
+        t.putDouble("taxFood", taxFood);
+        t.putDouble("taxWood", taxWood);
+        t.putDouble("taxIron", taxIron);
+        t.putDouble("taxGold", taxGold);
         t.putInt("soldiers", soldiers);
         t.putLong("lastWar", lastWarTick);
         if (owner != null) {
@@ -68,6 +74,10 @@ public class Settlement {
         s.iron = t.getDouble("iron");
         s.gold = t.getDouble("gold");
         s.soldiers = t.getInt("soldiers");
+        s.taxFood = t.getDouble("taxFood");
+        s.taxWood = t.getDouble("taxWood");
+        s.taxIron = t.getDouble("taxIron");
+        s.taxGold = t.getDouble("taxGold");
         s.lastWarTick = t.getLong("lastWar");
         if (t.hasUUID("owner")) {
             s.owner = t.getUUID("owner");

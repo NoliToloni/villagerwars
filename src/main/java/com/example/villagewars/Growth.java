@@ -9,6 +9,7 @@ import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.LadderBlock;
+import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import java.util.ArrayList;
 import java.util.List;
@@ -139,7 +140,7 @@ public class Growth {
             int houses = getHouses(d, s);
             if (houses >= MAX_HOUSES || s.wood < HOUSE_WOOD || s.population < 6 + houses * 3) continue;
             double b = baseAngle(s);                      // Wohnviertel
-            BlockPos site = findSite(level, s, 5, 5, b, b + Math.toRadians(140), 12 + Math.min(28, houses * 2), 20 + Math.min(28, houses * 2), 0);
+            BlockPos site = findSite(level, s, 5, 6, b, b + Math.toRadians(140), 12 + Math.min(28, houses * 2), 20 + Math.min(28, houses * 2), 1);
             if (site == null) continue;
             buildHouse(level, site);
             s.wood -= HOUSE_WOOD;
@@ -301,41 +302,53 @@ public class Growth {
         level.setBlock(pos, st, Block.UPDATE_ALL);
     }
 
-    /** Kleines Haus 5x5: Holzwände, Dach, Tür (Süden), Fenster, Bett, Fackel. o = Boden-Ebene (erste Luft-Ebene). */
+    /** Haus 5x5 mit Steinsockel, Holzfachwerk, Satteldach aus Treppen, Fenstern, Bett und Werkbank. */
     private void buildHouse(ServerLevel level, BlockPos o) {
         int x0 = o.getX(), y = o.getY(), z0 = o.getZ();
         BlockState planks = Blocks.OAK_PLANKS.defaultBlockState();
         BlockState log = Blocks.OAK_LOG.defaultBlockState();
+        BlockState stone = Blocks.COBBLESTONE.defaultBlockState();
         BlockState air = Blocks.AIR.defaultBlockState();
+        prepare(level, o, 5, 5, 7);
         for (int dx = 0; dx < 5; dx++) {
             for (int dz = 0; dz < 5; dz++) {
-                BlockPos fl = new BlockPos(x0 + dx, y - 1, z0 + dz);
-                put(level, fl, planks);
+                put(level, new BlockPos(x0 + dx, y - 1, z0 + dz), planks);
                 boolean edge = dx == 0 || dx == 4 || dz == 0 || dz == 4;
                 boolean corner = (dx == 0 || dx == 4) && (dz == 0 || dz == 4);
                 for (int dy = 0; dy < 3; dy++) {
                     BlockPos p = new BlockPos(x0 + dx, y + dy, z0 + dz);
                     if (!edge) put(level, p, air);
-                    else put(level, p, corner ? log : planks);
+                    else if (corner) put(level, p, log);
+                    else put(level, p, dy == 0 ? stone : planks);
                 }
                 put(level, new BlockPos(x0 + dx, y + 3, z0 + dz), planks);
             }
         }
-        // Fenster
-        put(level, new BlockPos(x0, y + 1, z0 + 2), Blocks.GLASS_PANE.defaultBlockState());
-        put(level, new BlockPos(x0 + 4, y + 1, z0 + 2), Blocks.GLASS_PANE.defaultBlockState());
-        put(level, new BlockPos(x0 + 2, y + 1, z0), Blocks.GLASS_PANE.defaultBlockState());
-        // Tür im Süden (z0 + 4)
-        BlockState door = Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.FACING, Direction.SOUTH);
-        put(level, new BlockPos(x0 + 2, y, z0 + 4), door.setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER));
-        put(level, new BlockPos(x0 + 2, y + 1, z0 + 4), door.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
-        // Bett (Fuß unten, Kopf nach Norden)
-        BlockPos foot = new BlockPos(x0 + 1, y, z0 + 2);
-        BlockState bed = Blocks.RED_BED.defaultBlockState().setValue(BedBlock.FACING, Direction.NORTH);
-        put(level, foot, bed.setValue(BedBlock.PART, BedPart.FOOT));
-        put(level, foot.north(), bed.setValue(BedBlock.PART, BedPart.HEAD));
-        // Licht
-        put(level, new BlockPos(x0 + 3, y, z0 + 1), Blocks.TORCH.defaultBlockState());
+        // Satteldach: Firstrichtung Nord-Süd
+        BlockState stairE = Blocks.OAK_STAIRS.defaultBlockState().setValue(StairBlock.FACING, Direction.EAST);
+        BlockState stairW = Blocks.OAK_STAIRS.defaultBlockState().setValue(StairBlock.FACING, Direction.WEST);
+        for (int dz = -1; dz <= 5; dz++) {
+            put(level, new BlockPos(x0 - 1, y + 3, z0 + dz), stairE);
+            put(level, new BlockPos(x0 + 5, y + 3, z0 + dz), stairW);
+            put(level, new BlockPos(x0, y + 4, z0 + dz), stairE);
+            put(level, new BlockPos(x0 + 4, y + 4, z0 + dz), stairW);
+            put(level, new BlockPos(x0 + 1, y + 5, z0 + dz), stairE);
+            put(level, new BlockPos(x0 + 3, y + 5, z0 + dz), stairW);
+            put(level, new BlockPos(x0 + 2, y + 5, z0 + dz), Blocks.OAK_SLAB.defaultBlockState());
+        }
+        for (int dz : new int[]{0, 4}) { // Giebelfüllung
+            for (int dx = 1; dx <= 3; dx++) put(level, new BlockPos(x0 + dx, y + 4, z0 + dz), planks);
+            put(level, new BlockPos(x0 + 2, y + 5, z0 + dz), planks);
+        }
+        BlockState pane = Blocks.GLASS_PANE.defaultBlockState();
+        put(level, new BlockPos(x0, y + 1, z0 + 2), pane);
+        put(level, new BlockPos(x0 + 4, y + 1, z0 + 2), pane);
+        put(level, new BlockPos(x0 + 2, y + 1, z0), pane);
+        door(level, new BlockPos(x0 + 2, y, z0 + 4), Direction.SOUTH);
+        put(level, new BlockPos(x0 + 2, y, z0 + 5), Blocks.COBBLESTONE_SLAB.defaultBlockState()); // Stufe vor der Tür
+        bed(level, new BlockPos(x0 + 1, y, z0 + 2));
+        put(level, new BlockPos(x0 + 3, y, z0 + 1), Blocks.CRAFTING_TABLE.defaultBlockState());
+        put(level, new BlockPos(x0 + 3, y + 1, z0 + 3), Blocks.TORCH.defaultBlockState());
     }
 
     private static void fill(ServerLevel level, int x0, int y0, int z0, int x1, int y1, int z1, BlockState st) {
