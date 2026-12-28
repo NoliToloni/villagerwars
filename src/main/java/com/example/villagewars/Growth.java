@@ -4,6 +4,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.phys.AABB;
@@ -67,6 +68,7 @@ public class Growth {
         ServerLevel level = server.overworld();
         if (t % 1200 == 300) bonus(level);
         if (t % 200 == 100) grow(level);
+        if (t % 400 == 50) feedRecruits(level);
     }
 
     /** Zusätzliche Produktion im gewählten Schwerpunkt (pro Minute). */
@@ -128,6 +130,27 @@ public class Growth {
 
     private static double baseAngle(Settlement s) {
         return Math.toRadians(Math.abs(s.id.hashCode()) % 360);
+    }
+
+    /** Rekruten des Anführers in der Nähe seiner Dörfer werden aus dem Dorfvorrat satt (Hunger wird aufgefüllt). */
+    private void feedRecruits(ServerLevel level) {
+        SettlementData d = SettlementData.get(level);
+        for (Settlement s : d.settlements) {
+            if (s.owner == null || !level.hasChunkAt(s.center)) continue;
+            int reach = Math.min(200, Math.max(64, Simulation.radius(d, s)));
+            for (Mob m : level.getEntitiesOfClass(Mob.class, new AABB(s.center).inflate(reach))) {
+                if (!m.isAlive() || !s.owner.equals(War.ownerOf(m))) continue;
+                try {
+                    float hunger = ((Number) m.getClass().getMethod("getHunger").invoke(m)).floatValue();
+                    if (hunger >= 70f || s.food < 1) continue;
+                    m.getClass().getMethod("setHunger", float.class).invoke(m, 100f);
+                    s.food -= 1.5;
+                    d.setDirty();
+                } catch (Throwable ignored) {
+                    return; // Recruits-Version ohne Hunger-Methoden: nichts tun
+                }
+            }
+        }
     }
 
     private void grow(ServerLevel level) {
@@ -302,17 +325,31 @@ public class Growth {
         level.setBlock(pos, st, Block.UPDATE_ALL);
     }
 
-    /** Haus 5x5 mit Steinsockel, Holzfachwerk, Satteldach aus Treppen, Fenstern, Bett und Werkbank. */
+    /** Farbpaletten für Häuser: Wand, Pfosten, Dachtreppe, Dachplatte. */
+    private static final Block[][] PALETTES = {
+            {Blocks.OAK_PLANKS, Blocks.OAK_LOG, Blocks.SPRUCE_STAIRS, Blocks.SPRUCE_SLAB},
+            {Blocks.SPRUCE_PLANKS, Blocks.SPRUCE_LOG, Blocks.DARK_OAK_STAIRS, Blocks.DARK_OAK_SLAB},
+            {Blocks.BIRCH_PLANKS, Blocks.BIRCH_LOG, Blocks.OAK_STAIRS, Blocks.OAK_SLAB},
+            {Blocks.COBBLESTONE, Blocks.OAK_LOG, Blocks.BRICK_STAIRS, Blocks.BRICK_SLAB},
+            {Blocks.OAK_PLANKS, Blocks.DARK_OAK_LOG, Blocks.STONE_BRICK_STAIRS, Blocks.STONE_BRICK_SLAB},
+    };
+    private static final Block[] POTS = {Blocks.POTTED_POPPY, Blocks.POTTED_DANDELION, Blocks.POTTED_BLUE_ORCHID,
+            Blocks.POTTED_CORNFLOWER, Blocks.POTTED_RED_TULIP, Blocks.POTTED_OXEYE_DAISY};
+    private static final Block[] RUGS = {Blocks.RED_CARPET, Blocks.BLUE_CARPET, Blocks.GREEN_CARPET, Blocks.BROWN_CARPET, Blocks.YELLOW_CARPET};
+
+    /** Haus 5x5 mit zufälliger Farbe, Dachrichtung, Kamin, Blumentöpfen, Laterne und Einrichtung. */
     private void buildHouse(ServerLevel level, BlockPos o) {
         int x0 = o.getX(), y = o.getY(), z0 = o.getZ();
-        BlockState planks = Blocks.OAK_PLANKS.defaultBlockState();
-        BlockState log = Blocks.OAK_LOG.defaultBlockState();
+        Block[] pal = PALETTES[rnd.nextInt(PALETTES.length)];
+        boolean alongZ = rnd.nextBoolean();
+        BlockState planks = pal[0].defaultBlockState();
+        BlockState log = pal[1].defaultBlockState();
         BlockState stone = Blocks.COBBLESTONE.defaultBlockState();
         BlockState air = Blocks.AIR.defaultBlockState();
-        prepare(level, o, 5, 5, 7);
+        prepare(level, o, 5, 5, 9);
         for (int dx = 0; dx < 5; dx++) {
             for (int dz = 0; dz < 5; dz++) {
-                put(level, new BlockPos(x0 + dx, y - 1, z0 + dz), planks);
+                put(level, new BlockPos(x0 + dx, y - 1, z0 + dz), Blocks.SPRUCE_PLANKS.defaultBlockState());
                 boolean edge = dx == 0 || dx == 4 || dz == 0 || dz == 4;
                 boolean corner = (dx == 0 || dx == 4) && (dz == 0 || dz == 4);
                 for (int dy = 0; dy < 3; dy++) {
@@ -324,31 +361,45 @@ public class Growth {
                 put(level, new BlockPos(x0 + dx, y + 3, z0 + dz), planks);
             }
         }
-        // Satteldach: Firstrichtung Nord-Süd
-        BlockState stairE = Blocks.OAK_STAIRS.defaultBlockState().setValue(StairBlock.FACING, Direction.EAST);
-        BlockState stairW = Blocks.OAK_STAIRS.defaultBlockState().setValue(StairBlock.FACING, Direction.WEST);
-        for (int dz = -1; dz <= 5; dz++) {
-            put(level, new BlockPos(x0 - 1, y + 3, z0 + dz), stairE);
-            put(level, new BlockPos(x0 + 5, y + 3, z0 + dz), stairW);
-            put(level, new BlockPos(x0, y + 4, z0 + dz), stairE);
-            put(level, new BlockPos(x0 + 4, y + 4, z0 + dz), stairW);
-            put(level, new BlockPos(x0 + 1, y + 5, z0 + dz), stairE);
-            put(level, new BlockPos(x0 + 3, y + 5, z0 + dz), stairW);
-            put(level, new BlockPos(x0 + 2, y + 5, z0 + dz), Blocks.OAK_SLAB.defaultBlockState());
+        // Satteldach (Firstrichtung zufällig)
+        for (int k = -1; k <= 5; k++) {
+            for (int c = -1; c <= 5; c++) {
+                int layer = c == -1 || c == 5 ? 3 : (c == 0 || c == 4 ? 4 : 5);
+                Direction face = c < 2 ? (alongZ ? Direction.EAST : Direction.SOUTH) : (alongZ ? Direction.WEST : Direction.NORTH);
+                BlockPos p = alongZ ? new BlockPos(x0 + c, y + layer, z0 + k) : new BlockPos(x0 + k, y + layer, z0 + c);
+                if (c == 2) put(level, p, pal[3].defaultBlockState());
+                else put(level, p, pal[2].defaultBlockState().setValue(StairBlock.FACING, face));
+            }
         }
-        for (int dz : new int[]{0, 4}) { // Giebelfüllung
-            for (int dx = 1; dx <= 3; dx++) put(level, new BlockPos(x0 + dx, y + 4, z0 + dz), planks);
-            put(level, new BlockPos(x0 + 2, y + 5, z0 + dz), planks);
+        for (int k : new int[]{0, 4}) { // Giebelfüllung
+            for (int c = 1; c <= 3; c++) put(level, alongZ ? new BlockPos(x0 + c, y + 4, z0 + k) : new BlockPos(x0 + k, y + 4, z0 + c), planks);
+            put(level, alongZ ? new BlockPos(x0 + 2, y + 5, z0 + k) : new BlockPos(x0 + k, y + 5, z0 + 2), planks);
         }
+        // Kamin
+        for (int dy = 0; dy <= 7; dy++) put(level, new BlockPos(x0 + 1, y + dy, z0 + 1), stone);
+        put(level, new BlockPos(x0 + 1, y + 8, z0 + 1), Blocks.COBBLESTONE_WALL.defaultBlockState());
+        put(level, new BlockPos(x0 + 2, y, z0 + 1), Blocks.CAMPFIRE.defaultBlockState().setValue(BlockStateProperties.LIT, false));
+        // Fenster, Tür, Stufe
         BlockState pane = Blocks.GLASS_PANE.defaultBlockState();
         put(level, new BlockPos(x0, y + 1, z0 + 2), pane);
         put(level, new BlockPos(x0 + 4, y + 1, z0 + 2), pane);
-        put(level, new BlockPos(x0 + 2, y + 1, z0), pane);
+        put(level, new BlockPos(x0 + 3, y + 1, z0), pane);
+        if (rnd.nextInt(3) == 0) put(level, new BlockPos(x0 + 1, y + 1, z0 + 4), pane);
         door(level, new BlockPos(x0 + 2, y, z0 + 4), Direction.SOUTH);
-        put(level, new BlockPos(x0 + 2, y, z0 + 5), Blocks.COBBLESTONE_SLAB.defaultBlockState()); // Stufe vor der Tür
-        bed(level, new BlockPos(x0 + 1, y, z0 + 2));
+        put(level, new BlockPos(x0 + 2, y, z0 + 5), Blocks.COBBLESTONE_SLAB.defaultBlockState());
+        // Blumentöpfe vor den Fenstern, Laterne am Eingang
+        put(level, new BlockPos(x0 - 1, y, z0 + 2), POTS[rnd.nextInt(POTS.length)].defaultBlockState());
+        put(level, new BlockPos(x0 + 5, y, z0 + 2), POTS[rnd.nextInt(POTS.length)].defaultBlockState());
+        put(level, new BlockPos(x0 + 1, y, z0 + 5), Blocks.OAK_FENCE.defaultBlockState());
+        put(level, new BlockPos(x0 + 1, y + 1, z0 + 5), Blocks.LANTERN.defaultBlockState());
+        if (rnd.nextBoolean()) put(level, new BlockPos(x0 + 4, y, z0 + 5), Blocks.BARREL.defaultBlockState());
+        else put(level, new BlockPos(x0 + 4, y, z0 + 5), Blocks.HAY_BLOCK.defaultBlockState());
+        // Einrichtung
+        bed(level, new BlockPos(x0 + 3, y, z0 + 3));
         put(level, new BlockPos(x0 + 3, y, z0 + 1), Blocks.CRAFTING_TABLE.defaultBlockState());
-        put(level, new BlockPos(x0 + 3, y + 1, z0 + 3), Blocks.TORCH.defaultBlockState());
+        put(level, new BlockPos(x0 + 1, y, z0 + 3), rnd.nextBoolean() ? Blocks.BARREL.defaultBlockState() : Blocks.CHEST.defaultBlockState());
+        put(level, new BlockPos(x0 + 2, y, z0 + 2), RUGS[rnd.nextInt(RUGS.length)].defaultBlockState());
+        put(level, new BlockPos(x0 + 2, y + 2, z0 + 2), Blocks.LANTERN.defaultBlockState().setValue(BlockStateProperties.HANGING, true));
     }
 
     private static void fill(ServerLevel level, int x0, int y0, int z0, int x1, int y1, int z1, BlockState st) {
