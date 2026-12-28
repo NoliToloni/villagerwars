@@ -14,6 +14,7 @@
    import net.minecraft.world.entity.Mob;
    import net.minecraft.world.entity.MobSpawnType;
    import net.minecraft.world.entity.npc.Villager;
+   import net.minecraft.world.entity.npc.VillagerProfession;
    import net.minecraft.world.level.levelgen.Heightmap;
    import net.minecraft.world.phys.AABB;
    import net.minecraft.world.scores.PlayerTeam;
@@ -118,10 +119,19 @@
            for (Settlement s : new ArrayList<>(data.settlements)) {
                if (level.hasChunkAt(s.center)) {
                    int reach = Math.min(200, Math.max(64, radius(data, s)));
-                   int real = villagers(level, new AABB(s.center).inflate(reach)).size();
+                   List<Villager> here = villagers(level, new AABB(s.center).inflate(reach));
+                   int real = here.size();
                    if (real > 0 && real != s.population) {
                        s.population = real;
                        data.setDirty();
+                   }
+                   if (real > 0) {
+                       int f = 0;
+                       for (Villager v : here) if (v.getVillagerData().getProfession() == VillagerProfession.FARMER) f++;
+                       if (f != s.farmers) {
+                           s.farmers = f;
+                           data.setDirty();
+                       }
                    }
                }
            }
@@ -220,7 +230,9 @@
            SettlementData data = SettlementData.get(level);
            for (Settlement s : data.settlements) {
                // Produktion
-               double yf = s.population * 2.0, yw = s.population * 0.8, yi = s.population * 0.3, yg = s.population * 0.2;
+               // Nahrung kommt von den Bauern (plus etwas Selbstversorgung), alles andere wächst langsam
+               int farmers = s.farmers >= 0 ? s.farmers : Math.max(1, s.population / 4);
+               double yf = farmers * 5.0 + s.population * 0.6, yw = s.population * 0.4, yi = s.population * 0.12, yg = s.population * 0.06;
                // Ab 20 Einwohnern fließen 30 % der Erträge in die Steuerkasse des Anführers
                boolean taxed = s.owner != null && s.population >= Actions.TAX_POP;
                double keep = taxed ? 1.0 - Actions.TAX_RATE : 1.0;
@@ -236,24 +248,25 @@
                }
                // Verbrauch
                s.food -= s.population * 1.0 + s.soldiers * 1.5;
+               s.wood = Math.max(0, s.wood - s.population * 0.1);
 
                if (s.food < 0) {
                    s.food = 0;
                    // Hunger: Soldaten desertieren zuerst, dann sinkt die Bevölkerung
                    if (s.soldiers > 0 && rnd.nextInt(2) == 0) s.soldiers--;
-                   else if (s.population > 2 && rnd.nextInt(3) == 0) s.population--;
+                   else if (s.population > 2 && rnd.nextInt(2) == 0) starve(level, s);
                } else if (s.food > s.population * 12.0 && s.population < 40) {
                    s.population++;
                    s.food -= 12;
                }
 
                // Rekrutierung
-               int cap = Math.min(Settlement.MAX_SOLDIERS, (int) Math.ceil(s.population * 0.6));
-               for (int i = 0; i < 2 && s.owner == null && s.soldiers < cap && s.iron >= 5 && s.food >= s.population * 6.0 + 15 && s.gold >= 1; i++) {
+               int cap = Math.min(30, (int) Math.ceil(s.population * 0.4));
+               if (s.owner == null && s.soldiers < cap && s.iron >= 8 && s.food >= s.population * 6.0 + 15 && s.gold >= 2) {
                    s.soldiers++;
-                   s.iron -= 5;
+                   s.iron -= 8;
                    s.food -= 10;
-                   s.gold -= 1;
+                   s.gold -= 2;
                }
                // Vorräte begrenzen (Lagergröße)
                s.food = Math.min(s.food, 1500);
@@ -262,6 +275,21 @@
                s.gold = Math.min(s.gold, 300);
            }
            data.setDirty();
+       }
+
+       /** Hungersnot: ein echter Dorfbewohner stirbt (geladenes Dorf) oder die Bevölkerung sinkt. */
+       void starve(ServerLevel level, Settlement s) {
+           if (level.hasChunkAt(s.center)) {
+               int reach = Math.min(200, Math.max(64, radius(SettlementData.get(level), s)));
+               List<Villager> v = villagers(level, new AABB(s.center).inflate(reach));
+               if (!v.isEmpty()) {
+                   v.get(rnd.nextInt(v.size())).kill();
+                   tell(level, s.center, 120, Component.literal("[Dorf] In " + s.name + " verhungert ein Dorfbewohner!")
+                           .withStyle(ChatFormatting.RED));
+                   return;
+               }
+           }
+           s.population--;
        }
 
        // ------------------------------------------------------------------ Diplomatie
