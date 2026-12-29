@@ -38,7 +38,7 @@
        static final int MAX_RADIUS = 400;               // größter Radius eines zusammengewachsenen Dorfes
        static final int REAL_BATTLE_RADIUS = 100;       // Spieler so nah -> echte Truppen werden gespawnt
        static final int TICKS_PER_BLOCK = 8;            // Marschtempo
-       static final int WAR_COOLDOWN = 12000;           // 10 min zwischen Kriegen eines Dorfes
+       static final int WAR_COOLDOWN = 48000;           // 40 min zwischen Kriegen eines Dorfes
        static final int WAR_THRESHOLD = -60;            // Beziehung, ab der ein Angriff möglich ist
 
        static final String[] PREFIX = {"Eichen", "Stein", "Raben", "Nebel", "Eisen", "Wolfs", "Birken", "Falken", "Rosen", "Dunkel"};
@@ -127,10 +127,17 @@
                        data.setDirty();
                    }
                    if (real > 0) {
-                       int f = 0;
-                       for (Villager v : here) if (v.getVillagerData().getProfession() == VillagerProfession.FARMER) f++;
-                       if (f != s.farmers) {
-                           s.farmers = f;
+                       int f = 0, fl = 0, ar = 0, gw = 0, jl = 0;
+                       for (Villager v : here) {
+                           VillagerProfession pr = v.getVillagerData().getProfession();
+                           if (pr == VillagerProfession.FARMER) f++;
+                           else if (pr == VillagerProfession.FLETCHER) fl++;
+                           else if (pr == VillagerProfession.ARMORER) ar++;
+                           else if (pr == VillagerProfession.WEAPONSMITH || pr == VillagerProfession.CLERIC) gw++;
+                           else if (pr == VillagerProfession.NONE && !v.isBaby()) jl++;
+                       }
+                       if (f != s.farmers || fl != s.fletchers || ar != s.armorers || gw != s.goldWorkers || jl != s.jobless) {
+                           s.farmers = f; s.fletchers = fl; s.armorers = ar; s.goldWorkers = gw; s.jobless = jl;
                            data.setDirty();
                        }
                    }
@@ -237,7 +244,9 @@
                s.ageMin++;
                double t = Math.min(1.0, s.ageMin / 6000.0);
                double curve = 0.12 + 0.88 * t * t;
-               double yf = farmers * 7.0 + s.population * 0.8, yw = s.population * 0.4 * curve, yi = s.population * 0.12 * curve, yg = s.population * 0.06 * curve;
+               int fletchers = s.fletchers >= 0 ? s.fletchers : 1, armorers = s.armorers >= 0 ? s.armorers : 1, goldWorkers = s.goldWorkers >= 0 ? s.goldWorkers : 1;
+               // Rohstoffe gibt es nur mit Arbeitern: Pfeilmacher (Holz), Rüstungsschmied (Eisen), Waffenschmied/Kleriker (Gold)
+               double yf = farmers * 7.0 + s.population * 0.8, yw = (fletchers * 2.5 + s.population * 0.05) * Math.max(curve, 0.3), yi = armorers * 1.0 * curve, yg = goldWorkers * 0.5 * curve;
                // Ab 20 Einwohnern fließen 30 % der Erträge in die Steuerkasse des Anführers
                boolean taxed = s.owner != null && s.population >= Actions.TAX_POP;
                double keep = taxed ? 1.0 - Actions.TAX_RATE : 1.0;
@@ -266,7 +275,7 @@
                }
 
                // Rekrutierung
-               int cap = Math.min(30, (int) Math.ceil(s.population * 0.4 * (0.3 + 0.7 * curve)));
+               int cap = Math.min(30, (int) Math.ceil(s.population * 0.4 * (0.15 + 0.85 * curve)));
                if (s.owner == null && s.soldiers < cap && s.iron >= 8 && s.food >= s.population * 6.0 + 15 && s.gold >= 2) {
                    s.soldiers++;
                    s.iron -= 8;
@@ -348,8 +357,12 @@
        }
 
        public void launch(ServerLevel level, SettlementData data, Settlement from, Settlement to) {
-           int count = Math.max(2, Math.min(10, from.soldiers / 2));
-           if (from.soldiers < count) return;
+           // Das Dorf entscheidet nach Bedarf: je stärker der Gegner, desto mehr Soldaten, aber nie über 75 %
+           double need = Math.max(1, to.owner != null ? Math.max(1, War.ownTroops(level, to.center, to.owner, 100)) * 1.5 : to.strength())
+                   / Math.max(1, from.strength());
+           double fraction = Math.max(0.3, Math.min(0.75, 0.3 + 0.35 * need));
+           int count = Math.max(2, Math.min(20, (int) Math.floor(from.soldiers * fraction)));
+           if (from.soldiers < count || count > (int) Math.ceil(from.soldiers * 0.75)) return;
            from.soldiers -= count;
            from.lastWarTick = level.getGameTime();
            double dist = Math.sqrt(horizDistSq(from.center, to.center));
@@ -506,18 +519,18 @@
        void resolve(ServerLevel level, SettlementData data, Expedition ex, Settlement from, Settlement to,
                     int attackers, int deployedDefendersBack) {
            to.soldiers += deployedDefendersBack;
-           double atk = attackers * (1.0 + Math.min(from.iron, 200) / 200.0) * (0.8 + rnd.nextDouble() * 0.4);
-           double def = to.soldiers * 1.2 * (1.0 + Math.min(to.iron, 200) / 200.0) * (0.8 + rnd.nextDouble() * 0.4);
+           double atk = attackers * (1.0 + Math.min(from.iron, 200) / 400.0) * (0.8 + rnd.nextDouble() * 0.4);
+           double def = to.soldiers * 1.2 * (1.0 + Math.min(to.iron, 200) / 400.0) * (0.8 + rnd.nextDouble() * 0.4);
            boolean attackerWins = atk > def;
            int survivors = attackerWins ? Math.max(1, (int) Math.round(attackers * (1.0 - Math.min(0.9, def / (atk + 0.01))))) : 0;
-           if (attackerWins) to.soldiers = 0; else to.soldiers = Math.max(0, to.soldiers - (int) Math.round(atk / 1.5));
+           if (attackerWins) to.soldiers = (int) Math.round(to.soldiers * 0.3); else to.soldiers = Math.max(0, to.soldiers - (int) Math.round(atk / 1.5));
            outcome(level, data, ex, from, to, attackerWins, survivors);
        }
 
        void outcome(ServerLevel level, SettlementData data, Expedition ex, Settlement from, Settlement to,
                     boolean attackerWins, int survivors) {
            if (attackerWins) {
-               double f = 0.4;
+               double f = 0.15;
                from.food += to.food * f; to.food *= 1 - f;
                from.wood += to.wood * f; to.wood *= 1 - f;
                from.iron += to.iron * f; to.iron *= 1 - f;

@@ -21,6 +21,8 @@ public class Settlement {
     public int farmers = -1;
     /** Alter in Minuten (Wirtschaftsticks): steuert die Entwicklungskurve. */
     public int ageMin;
+    /** Arbeiter je Rohstoff (Berufe): Pfeilmacher=Holz, Rüstungsschmied=Eisen, Waffenschmied/Kleriker=Gold. -1 = unbekannt. */
+    public int fletchers = -1, armorers = -1, goldWorkers = -1, jobless;
     public int population;
     public int soldiers;
     public long lastWarTick = -100000;
@@ -57,6 +59,10 @@ public class Settlement {
         t.putDouble("iron", iron);
         t.putDouble("gold", gold);
         t.putInt("pop", population);
+        t.putInt("fletchers", fletchers);
+        t.putInt("armorers", armorers);
+        t.putInt("goldWorkers", goldWorkers);
+        t.putInt("jobless", jobless);
         t.putInt("ageMin", ageMin);
         t.putInt("farmers", farmers);
         t.putDouble("taxFood", taxFood);
@@ -80,6 +86,10 @@ public class Settlement {
         s.iron = t.getDouble("iron");
         s.gold = t.getDouble("gold");
         s.soldiers = t.getInt("soldiers");
+        s.fletchers = t.contains("fletchers") ? t.getInt("fletchers") : -1;
+        s.armorers = t.contains("armorers") ? t.getInt("armorers") : -1;
+        s.goldWorkers = t.contains("goldWorkers") ? t.getInt("goldWorkers") : -1;
+        s.jobless = t.getInt("jobless");
         s.ageMin = t.getInt("ageMin");
         s.farmers = t.contains("farmers") ? t.getInt("farmers") : -1;
         s.taxFood = t.getDouble("taxFood");
