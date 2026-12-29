@@ -19,6 +19,8 @@ public class Settlement {
     public double taxFood, taxWood, taxIron, taxGold;
     /** Bauern (Dorfbewohner mit Beruf Bauer). -1 = unbekannt, dann wird geschätzt. */
     public int farmers = -1;
+    /** Alter in Minuten (Wirtschaftsticks): steuert die Entwicklungskurve. */
+    public int ageMin;
     public int population;
     public int soldiers;
     public long lastWarTick = -100000;
@@ -55,6 +57,7 @@ public class Settlement {
         t.putDouble("iron", iron);
         t.putDouble("gold", gold);
         t.putInt("pop", population);
+        t.putInt("ageMin", ageMin);
         t.putInt("farmers", farmers);
         t.putDouble("taxFood", taxFood);
         t.putDouble("taxWood", taxWood);
@@ -77,6 +80,7 @@ public class Settlement {
         s.iron = t.getDouble("iron");
         s.gold = t.getDouble("gold");
         s.soldiers = t.getInt("soldiers");
+        s.ageMin = t.getInt("ageMin");
         s.farmers = t.contains("farmers") ? t.getInt("farmers") : -1;
         s.taxFood = t.getDouble("taxFood");
         s.taxWood = t.getDouble("taxWood");
