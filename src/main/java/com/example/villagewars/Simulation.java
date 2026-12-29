@@ -232,7 +232,7 @@
                // Produktion
                // Nahrung kommt von den Bauern (plus etwas Selbstversorgung), alles andere wächst langsam
                int farmers = s.farmers >= 0 ? s.farmers : Math.max(1, s.population / 4);
-               double yf = farmers * 5.0 + s.population * 0.6, yw = s.population * 0.4, yi = s.population * 0.12, yg = s.population * 0.06;
+               double yf = farmers * 7.0 + s.population * 0.8, yw = s.population * 0.4, yi = s.population * 0.12, yg = s.population * 0.06;
                // Ab 20 Einwohnern fließen 30 % der Erträge in die Steuerkasse des Anführers
                boolean taxed = s.owner != null && s.population >= Actions.TAX_POP;
                double keep = taxed ? 1.0 - Actions.TAX_RATE : 1.0;
@@ -247,7 +247,7 @@
                    s.taxGold = Math.min(300, s.taxGold + yg * Actions.TAX_RATE);
                }
                // Verbrauch
-               s.food -= s.population * 1.0 + s.soldiers * 1.5;
+               s.food -= s.population * 0.6 + s.soldiers * 0.9;
                s.wood = Math.max(0, s.wood - s.population * 0.1);
 
                if (s.food < 0) {

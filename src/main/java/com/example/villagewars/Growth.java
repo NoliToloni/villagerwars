@@ -144,7 +144,7 @@ public class Growth {
                     float hunger = ((Number) m.getClass().getMethod("getHunger").invoke(m)).floatValue();
                     if (hunger >= 70f || s.food < 1) continue;
                     m.getClass().getMethod("setHunger", float.class).invoke(m, 100f);
-                    s.food -= 1.5;
+                    s.food -= 0.5;
                     d.setDirty();
                 } catch (Throwable ignored) {
                     return; // Recruits-Version ohne Hunger-Methoden: nichts tun
@@ -480,6 +480,7 @@ public class Growth {
     private void buildFarm(ServerLevel level, BlockPos o) {
         int x0 = o.getX(), y = o.getY(), z0 = o.getZ();
         prepare(level, o, 11, 11, 3);
+        int composters = 1 + rnd.nextInt(4); // 1-4 Komposter in den Ecken
         for (int dx = 0; dx < 11; dx++) {
             for (int dz = 0; dz < 11; dz++) {
                 BlockPos g = new BlockPos(x0 + dx, y - 1, z0 + dz);
@@ -491,9 +492,13 @@ public class Growth {
                     put(level, g, Blocks.WATER.defaultBlockState());
                 } else {
                     put(level, g, Blocks.FARMLAND.defaultBlockState());
-                    BlockState crop = (dz % 2 == 0 ? Blocks.WHEAT : Blocks.CARROTS).defaultBlockState()
-                            .setValue(BlockStateProperties.AGE_7, 3 + rnd.nextInt(5));
-                    put(level, g.above(), crop);
+                    boolean composter = (dx == 1 || dx == 9) && (dz == 1 || dz == 9) && composters-- > 0;
+                    if (composter) {
+                        put(level, g.above(), Blocks.COMPOSTER.defaultBlockState()); // Arbeitsplatz für Bauern
+                    } else {
+                        Block seed = dz % 3 == 0 ? Blocks.POTATOES : (dz % 2 == 0 ? Blocks.WHEAT : Blocks.CARROTS);
+                        put(level, g.above(), seed.defaultBlockState().setValue(BlockStateProperties.AGE_7, 4 + rnd.nextInt(4)));
+                    }
                 }
             }
         }
