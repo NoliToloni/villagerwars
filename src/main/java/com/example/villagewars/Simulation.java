@@ -565,7 +565,7 @@
                mob.setPersistenceRequired();
                (attackers ? ex.atkEntities : ex.defEntities).add(mob.getUUID());
                mob.finalizeSpawn(level, level.getCurrentDifficultyAt(mob.blockPosition()), MobSpawnType.EVENT, null, null);
-               Equipment.apply(mob, owner, rnd, true);
+               Equipment.apply(mob, owner, rnd, true, Equipment.eliteAllowed(owner, i));
                level.addFreshEntity(mob);
                sb.addPlayerToTeam(mob.getScoreboardName(), team);
            }

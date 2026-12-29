@@ -304,7 +304,7 @@ public class War {
             mob.setPersistenceRequired();
             def.ids.add(mob.getUUID());
             mob.finalizeSpawn(level, level.getCurrentDifficultyAt(mob.blockPosition()), MobSpawnType.EVENT, null, null);
-            Equipment.apply(mob, y, rnd, true);
+            Equipment.apply(mob, y, rnd, true, Equipment.eliteAllowed(y, i));
             if (!level.addFreshEntity(mob)) {
                 def.ids.remove(mob.getUUID());
                 continue;
