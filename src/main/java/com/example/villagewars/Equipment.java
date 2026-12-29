@@ -33,18 +33,41 @@ public class Equipment {
         return 0;
     }
 
-    /** Jedes Teil bekommt eine eigene Stufe: meist die des Dorfes, oft eine oder zwei darunter. */
+    /** Jedes Teil bekommt eine eigene Stufe, meist darunter. Ohne Elite-Status gibt es höchstens Eisen. */
     private static int pick(int tier, RandomSource rnd) {
+        int top = Math.min(tier, 2); // Diamant nur für Elite-Krieger
         float r = rnd.nextFloat();
-        int t = r < 0.40f ? tier : (r < 0.75f ? tier - 1 : tier - 2);
-        if (tier == 3 && t == 3 && rnd.nextFloat() < 0.6f) t = 2; // Diamant bleibt selten
+        int t = r < 0.25f ? top : (r < 0.65f ? top - 1 : top - 2);
         return Math.max(0, t);
     }
 
     public static void apply(Mob mob, Settlement s, RandomSource rnd, boolean noDrops) {
+        apply(mob, s, rnd, noDrops, false);
+    }
+
+    /** Elite = komplette Diamantausrüstung. Nur sehr reiche Dörfer haben 1-2 davon. */
+    public static boolean eliteAllowed(Settlement s, int index) {
+        return tier(s) >= 3 && index < 2;
+    }
+
+    public static void apply(Mob mob, Settlement s, RandomSource rnd, boolean noDrops, boolean elite) {
         int tier = tier(s);
         ResourceLocation id = ForgeRegistries.ENTITY_TYPES.getKey(mob.getType());
         String kind = id == null ? "" : id.getPath();
+        boolean ranged = kind.equals("bowman") || kind.equals("crossbowman");
+
+        if (elite) {
+            for (int i = 0; i < SLOTS.length; i++) {
+                mob.setItemSlot(SLOTS[i], new ItemStack(ARMOR[3][i]));
+                if (noDrops) mob.setDropChance(SLOTS[i], 0f);
+            }
+            if (!ranged) {
+                mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(SWORDS[3]));
+                if (noDrops) mob.setDropChance(EquipmentSlot.MAINHAND, 0f);
+            }
+            mob.setCustomName(net.minecraft.network.chat.Component.literal("Elite-Krieger"));
+            return;
+        }
 
         for (int i = 0; i < SLOTS.length; i++) {
             if (rnd.nextFloat() < CHANCE[tier]) {
@@ -53,7 +76,6 @@ public class Equipment {
             }
         }
 
-        boolean ranged = kind.equals("bowman") || kind.equals("crossbowman");
         if (!ranged) {
             mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(SWORDS[pick(tier, rnd)]));
             if (noDrops) mob.setDropChance(EquipmentSlot.MAINHAND, 0f);
