@@ -2,6 +2,7 @@
 
    import net.minecraft.ChatFormatting;
    import net.minecraft.core.BlockPos;
+   import net.minecraft.nbt.CompoundTag;
    import net.minecraft.network.chat.Component;
    import net.minecraft.resources.ResourceLocation;
    import net.minecraft.server.MinecraftServer;
@@ -232,7 +233,11 @@
                // Produktion
                // Nahrung kommt von den Bauern (plus etwas Selbstversorgung), alles andere wächst langsam
                int farmers = s.farmers >= 0 ? s.farmers : Math.max(1, s.population / 4);
-               double yf = farmers * 7.0 + s.population * 0.8, yw = s.population * 0.4, yi = s.population * 0.12, yg = s.population * 0.06;
+               // Alterskurve: langsamer Start, später immer schneller (nach ~100 Spielstunden voll)
+               s.ageMin++;
+               double t = Math.min(1.0, s.ageMin / 6000.0);
+               double curve = 0.12 + 0.88 * t * t;
+               double yf = farmers * 7.0 + s.population * 0.8, yw = s.population * 0.4 * curve, yi = s.population * 0.12 * curve, yg = s.population * 0.06 * curve;
                // Ab 20 Einwohnern fließen 30 % der Erträge in die Steuerkasse des Anführers
                boolean taxed = s.owner != null && s.population >= Actions.TAX_POP;
                double keep = taxed ? 1.0 - Actions.TAX_RATE : 1.0;
@@ -255,13 +260,13 @@
                    // Hunger: Soldaten desertieren zuerst, dann sinkt die Bevölkerung
                    if (s.soldiers > 0 && rnd.nextInt(2) == 0) s.soldiers--;
                    else if (s.population > 2 && rnd.nextInt(2) == 0) starve(level, s);
-               } else if (s.food > s.population * 12.0 && s.population < 40) {
+               } else if (s.food > s.population * 12.0 && s.population < 40 && rnd.nextDouble() < 0.1 + 0.9 * curve) {
                    s.population++;
                    s.food -= 12;
                }
 
                // Rekrutierung
-               int cap = Math.min(30, (int) Math.ceil(s.population * 0.4));
+               int cap = Math.min(30, (int) Math.ceil(s.population * 0.4 * (0.3 + 0.7 * curve)));
                if (s.owner == null && s.soldiers < cap && s.iron >= 8 && s.food >= s.population * 6.0 + 15 && s.gold >= 2) {
                    s.soldiers++;
                    s.iron -= 8;
@@ -541,7 +546,25 @@
            // Angreifer erscheinen ca. 60 Blöcke vom Zieldorf entfernt, auf der Seite des Heimatdorfes
            double dx = from.center.getX() - to.center.getX(), dz = from.center.getZ() - to.center.getZ();
            double len = Math.max(1, Math.sqrt(dx * dx + dz * dz));
-           BlockPos spawn = new BlockPos((int) (to.center.getX() + dx / len * 60), 64, (int) (to.center.getZ() + dz / len * 60));
+           // Startpunkt: erreichbare Stelle auf ähnlicher Höhe wie das Zieldorf (wichtig bei Bergdörfern)
+           int targetH = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, to.center.getX(), to.center.getZ());
+           BlockPos spawn = null;
+           int bestDiff = Integer.MAX_VALUE;
+           double baseAng = Math.atan2(dz, dx);
+           for (int k = 0; k < 24; k++) {
+               double a = baseAng + (rnd.nextDouble() - 0.5) * Math.PI * 1.2;
+               double r = 25 + rnd.nextInt(35);
+               int cx = (int) (to.center.getX() + Math.cos(a) * r), cz = (int) (to.center.getZ() + Math.sin(a) * r);
+               if (!level.hasChunkAt(new BlockPos(cx, 64, cz))) continue;
+               int ch = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, cx, cz);
+               if (!level.getBlockState(new BlockPos(cx, ch - 1, cz)).getFluidState().isEmpty()) continue;
+               int diff = Math.abs(ch - targetH);
+               if (diff < bestDiff) {
+                   bestDiff = diff;
+                   spawn = new BlockPos(cx, ch, cz);
+               }
+           }
+           if (spawn == null) spawn = new BlockPos((int) (to.center.getX() + dx / len * 40), 64, (int) (to.center.getZ() + dz / len * 40));
            if (!level.hasChunkAt(spawn)) spawn = to.center;
            spawnTroops(level, ex, from, ex.attackers, spawn, true);
        }
@@ -614,6 +637,30 @@
            }
        }
 
+       /** Hängt ein Angreifer fest (z. B. unterhalb eines Berges), wird er nahe ans Ziel gesetzt. */
+       boolean unstick(ServerLevel level, Mob mob, BlockPos objective) {
+           CompoundTag tag = mob.getPersistentData();
+           double lx = tag.getDouble("vw_lx"), ly = tag.getDouble("vw_ly"), lz = tag.getDouble("vw_lz");
+           double moved = Math.sqrt((mob.getX() - lx) * (mob.getX() - lx) + (mob.getZ() - lz) * (mob.getZ() - lz));
+           tag.putDouble("vw_lx", mob.getX());
+           tag.putDouble("vw_ly", mob.getY());
+           tag.putDouble("vw_lz", mob.getZ());
+           int stuck = moved < 2.0 || mob.getNavigation().isDone() ? tag.getInt("vw_stuck") + 1 : 0;
+           int ty = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, objective.getX(), objective.getZ());
+           if (mob.getY() < ty - 8) stuck++; // deutlich unterhalb des Ziels: schneller eingreifen
+           tag.putInt("vw_stuck", stuck);
+           if (stuck < 4) return false;
+           tag.putInt("vw_stuck", 0);
+           double dx = mob.getX() - objective.getX(), dz = mob.getZ() - objective.getZ();
+           double len = Math.max(1, Math.sqrt(dx * dx + dz * dz));
+           int tx = (int) (objective.getX() + dx / len * 18), tz = (int) (objective.getZ() + dz / len * 18);
+           if (!level.hasChunkAt(new BlockPos(tx, 64, tz))) return false;
+           int h = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, tx, tz);
+           mob.teleportTo(tx + 0.5, h, tz + 0.5);
+           mob.getNavigation().stop();
+           return true;
+       }
+
        void steer(ServerLevel level, UUID id, List<UUID> enemies, BlockPos objective, boolean attacker) {
            Entity e = level.getEntity(id);
            if (!(e instanceof Mob mob) || !mob.isAlive()) return;
@@ -635,6 +682,7 @@
                return;
            }
            double dist = Math.sqrt(horizDistSq(mob.blockPosition(), objective));
+           if (attacker && dist > 14 && unstick(level, mob, objective)) return;
            if (attacker || dist > 20) {
                double step = Math.min(dist, 24);
                double dx = (objective.getX() - mob.getX()) / Math.max(dist, 1), dz = (objective.getZ() - mob.getZ()) / Math.max(dist, 1);
