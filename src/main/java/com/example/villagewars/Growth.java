@@ -185,6 +185,18 @@ public class Growth {
             buildFarm(level, o);
             return finish(level, d, s, FARM, o, 10, 0, 0, "ein Farmgebiet");
         }
+        // Werkstatt mit Arbeitsplätzen, solange Dorfbewohner ohne Beruf da sind
+        int ws = d.relations.getOrDefault("WS:" + s.id, 0);
+        if (s.jobless > 0 && ws < 1 + s.population / 12 && s.population >= 5 && s.wood >= 15) {
+            BlockPos o = findSite(level, s, 9, 5, 0, Math.PI * 2, 10, 30, 2);
+            if (o == null) return false;
+            buildWorkshop(level, o);
+            d.relations.put("WS:" + s.id, ws + 1);
+            s.wood -= 15;
+            d.setDirty();
+            Simulation.tell(level, s.center, 160, Component.literal("[Dorf] " + s.name + " baut eine Werkstatt.").withStyle(ChatFormatting.GREEN));
+            return true;
+        }
         // Königshalle in der Dorfmitte
         if (!built(d, s, KEEP) && s.population >= 8 && s.wood >= 40 && s.iron >= 10) {
             BlockPos o = findSite(level, s, 11, 11, 0, Math.PI * 2, 8, 18, 2);
@@ -556,5 +568,29 @@ public class Growth {
             }
         }
         return true;
+    }
+
+    /** Werkstatt 9x5 mit je einem Arbeitsplatz für Pfeilmacher, Rüstungsschmied, Waffenschmied und Kleriker. */
+    private void buildWorkshop(ServerLevel level, BlockPos o) {
+        int x0 = o.getX(), y = o.getY(), z0 = o.getZ();
+        prepare(level, o, 9, 5, 6);
+        BlockState wall = Blocks.SPRUCE_PLANKS.defaultBlockState();
+        BlockState log = Blocks.SPRUCE_LOG.defaultBlockState();
+        fill(level, x0, y - 1, z0, x0 + 8, y - 1, z0 + 4, Blocks.COBBLESTONE.defaultBlockState());
+        for (int dx = 0; dx < 9; dx++) {
+            for (int dz = 0; dz < 5; dz++) {
+                boolean edge = dx == 0 || dx == 8 || dz == 0 || dz == 4;
+                boolean corner = (dx == 0 || dx == 8) && (dz == 0 || dz == 4);
+                for (int dy = 0; dy < 3; dy++) put(level, new BlockPos(x0 + dx, y + dy, z0 + dz), !edge ? Blocks.AIR.defaultBlockState() : (corner ? log : wall));
+                put(level, new BlockPos(x0 + dx, y + 3, z0 + dz), Blocks.SPRUCE_SLAB.defaultBlockState());
+            }
+        }
+        door(level, new BlockPos(x0 + 4, y, z0 + 4), Direction.SOUTH);
+        for (int x : new int[]{2, 6}) put(level, new BlockPos(x0 + x, y + 1, z0 + 4), Blocks.GLASS_PANE.defaultBlockState());
+        put(level, new BlockPos(x0 + 1, y, z0 + 1), Blocks.FLETCHING_TABLE.defaultBlockState());
+        put(level, new BlockPos(x0 + 3, y, z0 + 1), Blocks.BLAST_FURNACE.defaultBlockState());
+        put(level, new BlockPos(x0 + 5, y, z0 + 1), Blocks.GRINDSTONE.defaultBlockState());
+        put(level, new BlockPos(x0 + 7, y, z0 + 1), Blocks.BREWING_STAND.defaultBlockState());
+        put(level, new BlockPos(x0 + 4, y + 2, z0 + 2), Blocks.LANTERN.defaultBlockState().setValue(BlockStateProperties.HANGING, true));
     }
 }
