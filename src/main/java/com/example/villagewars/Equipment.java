@@ -26,11 +26,14 @@ public class Equipment {
 
     /** Eisenkosten eines kompletten Satzes (Rüstung + Schwert): Kette 18, Eisen 26 (Brustplatte 8), Diamant etwa 4,5-fach. */
     public static final int[] SET_COST = {0, 18, 26, 117};
+    /** Gold-Lohn pro Soldat und Minute je Ausrüstungsstufe: Elite kostet das 25-Fache eines einfachen Soldaten. */
+    public static final double[] WAGE = {0.04, 0.06, 0.10, 1.0};
 
     /** Beim Rekrutieren wird die Ausrüstung aus dem Eisenlager bezahlt; reicht es nicht, gibt es die nächstbilligere Stufe. */
     public static void buy(Settlement s, RandomSource rnd) {
         int want = Math.min(tier(s), 2);
-        if (tier(s) >= 3 && s.gear[3] < 2 && rnd.nextFloat() < 0.5f) want = 3;
+        // Elite hat keine feste Obergrenze, aber ihr Lohn ist riesig: nur wer genug Gold im Lager hat, leistet sich weitere
+        if (tier(s) >= 3 && s.gold >= 40 + WAGE[3] * 60 * (s.gear[3] + 1) && rnd.nextFloat() < 0.5f) want = 3;
         for (int t = want; t >= 1; t--) {
             if (s.iron >= SET_COST[t]) {
                 s.spend(2, SET_COST[t]);

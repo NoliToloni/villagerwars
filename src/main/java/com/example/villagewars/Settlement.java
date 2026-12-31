@@ -31,6 +31,30 @@ public class Settlement {
     public int population;
 
     /** Zieht einen Rohstoff ab (0 Nahrung, 1 Holz, 2 Eisen, 3 Gold) und merkt ihn für die Bilanz vor. */
+    /** Gesamter Lohn pro Minute: jeder Soldat nach seiner Ausrüstungsstufe, nicht erfasste Soldaten als einfache. */
+    public double wageBill() {
+        int counted = gear[0] + gear[1] + gear[2] + gear[3];
+        double w = Math.max(0, soldiers - counted) * Equipment.WAGE[0];
+        for (int t = 0; t < 4; t++) w += gear[t] * Equipment.WAGE[t];
+        return w;
+    }
+
+    /** Verluste verringern auch die gezählte Ausrüstung (zufällig, nach Anteil). */
+    public void trimGear(net.minecraft.util.RandomSource rnd) {
+        int total = gear[0] + gear[1] + gear[2] + gear[3];
+        while (total > soldiers && total > 0) {
+            int r = rnd.nextInt(total);
+            for (int t = 0; t < 4; t++) {
+                if (r < gear[t]) {
+                    gear[t]--;
+                    break;
+                }
+                r -= gear[t];
+            }
+            total--;
+        }
+    }
+
     public void spend(int res, double amt) {
         switch (res) {
             case 0 -> food -= amt;
