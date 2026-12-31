@@ -23,7 +23,23 @@ public class Settlement {
     public int ageMin;
     /** Arbeiter je Rohstoff (Berufe): Pfeilmacher=Holz, Rüstungsschmied=Eisen, Waffenschmied/Kleriker=Gold. -1 = unbekannt. */
     public int fletchers = -1, armorers = -1, goldWorkers = -1, jobless;
+    /** Soldaten je Ausrüstungsstufe (0 einfach, 1 Kette, 2 Eisen, 3 Elite/Diamant): wird beim Rekrutieren mit Eisen bezahlt. */
+    public int[] gear = new int[4];
+    public int neglect; // Minuten ohne Holz für den Unterhalt
+    /** Bilanz pro Minute (gleitender Mittelwert): Einnahmen/Ausgaben für Nahrung, Holz, Eisen, Gold. */
+    public double[] flowInc = new double[4], flowExp = new double[4], spentAcc = new double[4];
     public int population;
+
+    /** Zieht einen Rohstoff ab (0 Nahrung, 1 Holz, 2 Eisen, 3 Gold) und merkt ihn für die Bilanz vor. */
+    public void spend(int res, double amt) {
+        switch (res) {
+            case 0 -> food -= amt;
+            case 1 -> wood -= amt;
+            case 2 -> iron -= amt;
+            default -> gold -= amt;
+        }
+        spentAcc[res] += amt;
+    }
     public int soldiers;
     public long lastWarTick = -100000;
 
@@ -59,6 +75,8 @@ public class Settlement {
         t.putDouble("iron", iron);
         t.putDouble("gold", gold);
         t.putInt("pop", population);
+        t.putIntArray("gear", gear);
+        t.putInt("neglect", neglect);
         t.putInt("fletchers", fletchers);
         t.putInt("armorers", armorers);
         t.putInt("goldWorkers", goldWorkers);
@@ -86,6 +104,9 @@ public class Settlement {
         s.iron = t.getDouble("iron");
         s.gold = t.getDouble("gold");
         s.soldiers = t.getInt("soldiers");
+        int[] g = t.getIntArray("gear");
+        if (g.length == 4) s.gear = g;
+        s.neglect = t.getInt("neglect");
         s.fletchers = t.contains("fletchers") ? t.getInt("fletchers") : -1;
         s.armorers = t.contains("armorers") ? t.getInt("armorers") : -1;
         s.goldWorkers = t.contains("goldWorkers") ? t.getInt("goldWorkers") : -1;

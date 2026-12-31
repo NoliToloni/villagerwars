@@ -127,6 +127,26 @@ public class VillageScreen extends Screen {
         if (info.fallen) g.drawString(this.font, "AUFGEGEBEN", left + W - 10 - this.font.width("AUFGEGEBEN"), top + 26, 0xFFFFAA00);
         else if (info.war) g.drawString(this.font, "IM KRIEG", left + W - 10 - this.font.width("IM KRIEG"), top + 26, 0xFFFF5555);
 
+        String[] rn = {"Nahr", "Holz", "Eisen", "Gold"};
+        StringBuilder bal = new StringBuilder("Pro Min:");
+        for (int i = 0; i < 4; i++) {
+            int net = info.flow[i] - info.flow[4 + i];
+            bal.append(' ').append(rn[i]).append(' ').append(String.format("%+.1f", net / 10.0));
+        }
+        boolean overBal = mx >= tx && mx <= tx + 300 && my >= top + 58 && my <= top + 67;
+        g.drawString(this.font, bal.toString(), tx, top + 59, overBal ? 0xFFFFFFFF : 0xFF88CC88);
+        if (overBal) {
+            List<Component> tip = new java.util.ArrayList<>();
+            tip.add(Component.literal("Einnahmen / Ausgaben pro Minute"));
+            String[] full = {"Nahrung", "Holz", "Eisen", "Gold"};
+            for (int i = 0; i < 4; i++) {
+                tip.add(Component.literal(full[i] + ": +" + String.format("%.1f", info.flow[i] / 10.0)
+                        + "  /  -" + String.format("%.1f", info.flow[4 + i] / 10.0)));
+            }
+            tip.add(Component.literal("Ausgaben: Verbrauch, Lohn, Rekrutierung, Rüstung, Bau"));
+            g.renderComponentTooltip(this.font, tip, mx, my);
+        }
+
         g.drawString(this.font, "Nachbardörfer:", tx, top + 68, 0xFFAAAAAA);
         if (info.neighbours.isEmpty()) {
             g.drawString(this.font, "keine in Reichweite", tx + 4, top + 80, 0xFF777777);

@@ -84,6 +84,7 @@ public class Net {
         public int color, population, soldiers, tier, field, troops, focus, houses, owned;
         public int food, wood, iron, gold;
         public int rep;
+        public int[] flow = new int[8]; // Zehntel pro Minute: Einnahmen Nahrung/Holz/Eisen/Gold, dann Ausgaben
         public String owner = "";
         public boolean mine, war, hasOwn, fallen;
         public String feedback = "";
@@ -111,6 +112,10 @@ public class Net {
             m.iron = (int) s.iron;
             m.gold = (int) s.gold;
             m.rep = d.getRep(p.getUUID(), s);
+            for (int i = 0; i < 4; i++) {
+                m.flow[i] = (int) Math.round(s.flowInc[i] * 10);
+                m.flow[4 + i] = (int) Math.round(s.flowExp[i] * 10);
+            }
             m.owner = s.owner == null ? "" : s.ownerName;
             m.mine = s.owner != null && s.owner.equals(p.getUUID());
             m.war = d.atWar(s) || War.inWar(d, s);
@@ -149,6 +154,7 @@ public class Net {
             b.writeVarInt(m.iron);
             b.writeVarInt(m.gold);
             b.writeInt(m.rep);
+            for (int v : m.flow) b.writeVarInt(v);
             b.writeUtf(m.owner);
             b.writeBoolean(m.mine);
             b.writeBoolean(m.war);
@@ -183,6 +189,7 @@ public class Net {
             m.iron = b.readVarInt();
             m.gold = b.readVarInt();
             m.rep = b.readInt();
+            for (int i = 0; i < 8; i++) m.flow[i] = b.readVarInt();
             m.owner = b.readUtf();
             m.mine = b.readBoolean();
             m.war = b.readBoolean();

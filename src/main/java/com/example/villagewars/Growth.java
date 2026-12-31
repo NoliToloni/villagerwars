@@ -144,7 +144,7 @@ public class Growth {
                     float hunger = ((Number) m.getClass().getMethod("getHunger").invoke(m)).floatValue();
                     if (hunger >= 70f || s.food < 1) continue;
                     m.getClass().getMethod("setHunger", float.class).invoke(m, 100f);
-                    s.food -= 0.5;
+                    s.spend(0, 0.5);
                     d.setDirty();
                 } catch (Throwable ignored) {
                     return; // Recruits-Version ohne Hunger-Methoden: nichts tun
@@ -161,12 +161,12 @@ public class Growth {
             if (buildPlanned(level, d, s)) return;       // höchstens ein Bauwerk pro Durchlauf
             if (spawnKing(level, d, s)) continue;
             int houses = getHouses(d, s);
-            if (houses >= MAX_HOUSES || s.wood < HOUSE_WOOD || s.population < 6 + houses * 3) continue;
+            if (s.neglect >= 10 || houses >= MAX_HOUSES || s.wood < HOUSE_WOOD || s.population < 6 + houses * 3) continue;
             double b = baseAngle(s);                      // Wohnviertel
             BlockPos site = findSite(level, s, 5, 6, b, b + Math.toRadians(140), 12 + Math.min(28, houses * 2), 20 + Math.min(28, houses * 2), 1);
             if (site == null) continue;
             buildHouse(level, site);
-            s.wood -= HOUSE_WOOD;
+            s.spend(1, HOUSE_WOOD);
             d.relations.put("H:" + s.id, houses + 1);
             d.setDirty();
             Simulation.tell(level, s.center, 120, Component.literal("[Dorf] " + s.name
@@ -192,7 +192,7 @@ public class Growth {
             if (o == null) return false;
             buildWorkshop(level, o);
             d.relations.put("WS:" + s.id, ws + 1);
-            s.wood -= 15;
+            s.spend(1, 15);
             d.setDirty();
             Simulation.tell(level, s.center, 160, Component.literal("[Dorf] " + s.name + " baut eine Werkstatt.").withStyle(ChatFormatting.GREEN));
             return true;
@@ -226,9 +226,9 @@ public class Growth {
             int seg = d.relations.getOrDefault("WN:" + s.id, 0);
             if (seg < WALL_SEGMENTS && towerCount(d, s) >= 1 && s.wood >= 10 && s.iron >= 20 && s.gold >= 2) {
                 if (!buildWallSegment(level, s, seg)) return false;
-                s.wood -= 10;
-                s.iron -= 20;
-                s.gold -= 2;
+                s.spend(1, 10);
+                s.spend(2, 20);
+                s.spend(3, 2);
                 d.relations.put("WN:" + s.id, seg + 1);
                 d.setDirty();
                 if (seg + 1 == WALL_SEGMENTS) {
@@ -243,9 +243,9 @@ public class Growth {
 
     private boolean finish(ServerLevel level, SettlementData d, Settlement s, int kind, BlockPos o,
                            int wood, int iron, int gold, String what) {
-        s.wood -= wood;
-        s.iron -= iron;
-        s.gold -= gold;
+        s.spend(1, wood);
+        s.spend(2, iron);
+        s.spend(3, gold);
         d.relations.put(bkey(kind, s), encode(o.getX() - s.center.getX(), o.getZ() - s.center.getZ()));
         d.setDirty();
         Simulation.tell(level, s.center, 160, Component.literal("[Dorf] " + s.name + " baut " + what + ".")
