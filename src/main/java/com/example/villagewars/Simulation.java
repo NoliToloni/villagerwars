@@ -14,6 +14,8 @@
    import net.minecraft.world.entity.EntityType;
    import net.minecraft.world.entity.Mob;
    import net.minecraft.world.entity.MobSpawnType;
+   import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+   import net.minecraft.world.entity.animal.IronGolem;
    import net.minecraft.world.entity.npc.Villager;
    import net.minecraft.world.entity.npc.VillagerProfession;
    import net.minecraft.world.level.levelgen.Heightmap;
@@ -261,26 +263,46 @@
                    s.taxGold = Math.min(300, s.taxGold + yg * Actions.TAX_RATE);
                }
                // Verbrauch
-               s.food -= s.population * 0.6 + s.soldiers * 0.9;
-               s.wood = Math.max(0, s.wood - s.population * 0.1);
+               double foodUse = s.population * 0.6 + s.soldiers * 0.9;
+               double woodUse = Math.min(s.wood, s.population * 0.1);
+               s.food -= foodUse;
+               s.wood -= woodUse;
+               // Lohn: Soldaten kosten Gold, ohne Sold desertieren sie (nur KI-Dörfer)
+               double wage = s.owner == null ? s.soldiers * 0.04 : 0;
+               if (s.gold >= wage) s.gold -= wage;
+               else {
+                   wage = s.gold;
+                   s.gold = 0;
+                   if (s.soldiers > 0 && rnd.nextInt(2) == 0) s.soldiers--;
+               }
+               // Verfall: ohne Holz für den Unterhalt wird das Dorf vernachlässigt
+               if (s.wood <= 0.5) s.neglect++; else s.neglect = Math.max(0, s.neglect - 1);
+               double[] upkeep = {foodUse, woodUse, 0, wage};
+               double[] incNow = {yf * keep, yw * keep, yi * keep, yg * keep};
 
                if (s.food < 0) {
                    s.food = 0;
                    // Hunger: Soldaten desertieren zuerst, dann sinkt die Bevölkerung
                    if (s.soldiers > 0 && rnd.nextInt(2) == 0) s.soldiers--;
                    else if (s.population > 2 && rnd.nextInt(2) == 0) starve(level, s);
-               } else if (s.food > s.population * 12.0 && s.population < 40 && rnd.nextDouble() < 0.1 + 0.9 * curve) {
+               } else if (s.food > s.population * 12.0 && s.population < 40 && s.neglect < 10 && rnd.nextDouble() < 0.1 + 0.9 * curve) {
                    s.population++;
-                   s.food -= 12;
+                   s.spend(0, 12);
                }
 
                // Rekrutierung
                int cap = Math.min(30, (int) Math.ceil(s.population * 0.4 * (0.15 + 0.85 * curve)));
                if (s.owner == null && s.soldiers < cap && s.iron >= 8 && s.food >= s.population * 6.0 + 15 && s.gold >= 2) {
                    s.soldiers++;
-                   s.iron -= 8;
-                   s.food -= 10;
-                   s.gold -= 2;
+                   s.spend(2, 8);
+                   s.spend(0, 10);
+                   s.spend(3, 2);
+                   Equipment.buy(s, rnd);
+               }
+               for (int r = 0; r < 4; r++) {
+                   s.flowInc[r] = 0.7 * s.flowInc[r] + 0.3 * incNow[r];
+                   s.flowExp[r] = 0.7 * s.flowExp[r] + 0.3 * (upkeep[r] + s.spentAcc[r]);
+                   s.spentAcc[r] = 0;
                }
                // Vorräte begrenzen (Lagergröße)
                s.food = Math.min(s.food, 1500);
@@ -346,7 +368,8 @@
                    double bStrength = b.owner != null
                            ? Math.max(1, War.ownTroops(level, b.center, b.owner, 100)) * 1.5
                            : b.strength();
-                   if (rel <= worst && a.strength() >= bStrength * 0.8) {
+                   // Nur angreifen, wenn die nötige Übermacht (1,7-fache Verteidigung) höchstens 75 % der eigenen Armee ist
+                   if (rel <= worst && requiredForce(b, bStrength) <= (int) Math.floor(a.soldiers * 0.75)) {
                        worst = rel;
                        target = b;
                    }
@@ -356,13 +379,17 @@
            data.setDirty();
        }
 
+       /** Wie viele Soldaten nötig sind, um sicher zu gewinnen: Verteidiger plus Golems, mal 1,7. */
+       static int requiredForce(Settlement to, double toStrength) {
+           double defenders = Math.max(to.owner != null ? 0 : to.soldiers, toStrength * 0.6) + to.population / 10.0 * 2;
+           return (int) Math.ceil(defenders * 1.7) + 2;
+       }
+
        public void launch(ServerLevel level, SettlementData data, Settlement from, Settlement to) {
            // Das Dorf entscheidet nach Bedarf: je stärker der Gegner, desto mehr Soldaten, aber nie über 75 %
-           double need = Math.max(1, to.owner != null ? Math.max(1, War.ownTroops(level, to.center, to.owner, 100)) * 1.5 : to.strength())
-                   / Math.max(1, from.strength());
-           double fraction = Math.max(0.3, Math.min(0.75, 0.3 + 0.35 * need));
-           int count = Math.max(2, Math.min(20, (int) Math.floor(from.soldiers * fraction)));
-           if (from.soldiers < count || count > (int) Math.ceil(from.soldiers * 0.75)) return;
+           double toStrength = to.owner != null ? Math.max(1, War.ownTroops(level, to.center, to.owner, 100)) * 1.5 : to.strength();
+           int count = Math.min(20, Math.max(2, requiredForce(to, toStrength)));
+           if (count > (int) Math.floor(from.soldiers * 0.75)) return;
            from.soldiers -= count;
            from.lastWarTick = level.getGameTime();
            double dist = Math.sqrt(horizDistSq(from.center, to.center));
@@ -607,12 +634,40 @@
            }
        }
 
+       /** Wie ein Raid: Dorfbewohner verstecken sich, Eisengolems greifen die Angreifer an. */
+       void raidAlarm(ServerLevel level, Expedition ex, Settlement to) {
+           long now = level.getGameTime();
+           AABB box = new AABB(to.center).inflate(70);
+           for (Villager v : villagers(level, box)) {
+               try {
+                   v.getBrain().setMemory(MemoryModuleType.HEARD_BELL_TIME, now);
+               } catch (Throwable ignored) {
+               }
+           }
+           for (IronGolem golem : level.getEntitiesOfClass(IronGolem.class, box)) {
+               Mob best = null;
+               double bd = 50 * 50;
+               for (UUID id : ex.atkEntities) {
+                   Entity en = level.getEntity(id);
+                   if (en instanceof Mob m && m.isAlive()) {
+                       double d = golem.distanceToSqr(m);
+                       if (d < bd) {
+                           bd = d;
+                           best = m;
+                       }
+                   }
+               }
+               if (best != null) golem.setTarget(best);
+           }
+       }
+
        void steerTroops(ServerLevel level) {
            SettlementData data = SettlementData.get(level);
            for (Expedition ex : data.expeditions) {
                if (!ex.real) continue;
                Settlement to = data.byId(ex.to);
                if (to == null) continue;
+               raidAlarm(level, ex, to);
                if (to.owner != null) {
                    steerAgainstOwner(level, ex, to);
                    continue;
@@ -696,6 +751,22 @@
            }
            double dist = Math.sqrt(horizDistSq(mob.blockPosition(), objective));
            if (attacker && dist > 14 && unstick(level, mob, objective)) return;
+           if (attacker) { // Dorfbewohner, die draußen auf dem Schlachtfeld stehen, werden angegriffen; versteckte nicht
+               Villager prey = null;
+               double pd = 24 * 24;
+               for (Villager v : villagers(level, mob.getBoundingBox().inflate(24))) {
+                   if (!v.isAlive() || !level.canSeeSky(v.blockPosition())) continue;
+                   double d2 = mob.distanceToSqr(v);
+                   if (d2 < pd) {
+                       pd = d2;
+                       prey = v;
+                   }
+               }
+               if (prey != null) {
+                   mob.setTarget(prey);
+                   return;
+               }
+           }
            if (attacker || dist > 20) {
                double step = Math.min(dist, 24);
                double dx = (objective.getX() - mob.getX()) / Math.max(dist, 1), dz = (objective.getZ() - mob.getZ()) / Math.max(dist, 1);
