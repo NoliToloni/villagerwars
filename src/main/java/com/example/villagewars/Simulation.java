@@ -268,7 +268,8 @@
                s.food -= foodUse;
                s.wood -= woodUse;
                // Lohn: Soldaten kosten Gold, ohne Sold desertieren sie (nur KI-Dörfer)
-               double wage = s.owner == null ? s.soldiers * 0.04 : 0;
+               s.trimGear(rnd);
+               double wage = s.owner == null ? s.wageBill() : 0;
                if (s.gold >= wage) s.gold -= wage;
                else {
                    wage = s.gold;

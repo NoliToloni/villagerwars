@@ -18,6 +18,8 @@ import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.Scoreboard;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.EntityJoinLevelEvent;
+import net.minecraftforge.event.entity.player.PlayerInteractEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.server.ServerLifecycleHooks;
@@ -146,6 +148,20 @@ public class War {
         if (t % 1200 == 600) keepHostile(level);
         if (t % 20 == 10) updateDefenses(server, level);
         if (t % 10 == 5) steer(level);
+    }
+
+    /** Soldaten fremder Dörfer sind nicht käuflich: sie lassen sich nicht anheuern, man muss das Dorf erobern. */
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public void onInteract(PlayerInteractEvent.EntityInteract e) {
+        if (!(e.getTarget() instanceof Mob m)) return;
+        if (!m.getPersistentData().hasUUID("vw_home")) return;
+        boolean owned = !m.getPersistentData().contains("vw_def") && ownerOf(m) != null;
+        if (owned) return;
+        e.setCanceled(true);
+        e.setCancellationResult(net.minecraft.world.InteractionResult.FAIL);
+        if (!e.getLevel().isClientSide()) {
+            e.getEntity().displayClientMessage(Component.literal("Soldaten fremder Dörfer sind nicht käuflich – erobere das Dorf."), true);
+        }
     }
 
     /** Übrig gebliebene Verteidiger (z.B. nach einem Neustart) werden entfernt. */
